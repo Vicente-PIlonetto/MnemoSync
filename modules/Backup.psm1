@@ -86,7 +86,7 @@ function Invoke-MnemoRobocopy {
 }
 
 function Invoke-MnemoBackup {
-    param([string]$Root, [object[]]$Items, [bool]$Wifi, [hashtable]$State)
+    param([string]$Root, [object[]]$Items, [bool]$Wifi, [hashtable]$State, [bool]$SkipApps = $false)
     $started = Get-Date
     $base = Join-Path $Root 'MnemoSync'
     New-Item -ItemType Directory -Path $base -Force | Out-Null
@@ -106,11 +106,13 @@ function Invoke-MnemoBackup {
     $files = [long]0
     try {
         Write-MnemoLog -Path $log -Message 'Backup iniciado.' | Out-Null
-        $State.Current = 'Salvando lista de programas...'
-        try {
-            $apps = Export-MnemoApps -BackupPath $backup -LogPath $log
-            if (-not $apps.WingetOk) { Write-MnemoLog -Path $log -Level 'AVISO' -Message 'A lista do winget não pôde ser criada. Os programas do registro foram salvos.' | Out-Null; $errors++ }
-        } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; $errors++ }
+        if (-not $SkipApps) {
+            $State.Current = 'Salvando lista de programas...'
+            try {
+                $apps = Export-MnemoApps -BackupPath $backup -LogPath $log
+                if (-not $apps.WingetOk) { Write-MnemoLog -Path $log -Level 'AVISO' -Message 'A lista do winget não pôde ser criada. Os programas do registro foram salvos.' | Out-Null; $errors++ }
+            } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; $errors++ }
+        }
         if ($Wifi -and -not $State.Cancel) {
             $State.Current = 'Salvando redes Wi-Fi...'
             $wifiPath = Join-Path $backup 'wifi'

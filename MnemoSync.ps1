@@ -7,7 +7,7 @@ foreach ($name in @('Log','Drives','Manifest','Historico','Apps','Backup','Resto
 }
 
 function Invoke-MnemoTest {
-    $base = Join-Path $env:TEMP ('MnemoSyncTeste_' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    $base = Join-Path $env:TEMP ('MnemoSyncTeste_' + [guid]::NewGuid().ToString('N'))
     $source = Join-Path $base 'exemplo'
     $target = Join-Path $base 'restaurado'
     $drive = Join-Path $base 'hd_local'
@@ -15,7 +15,7 @@ function Invoke-MnemoTest {
     'Arquivo de teste do MnemoSync.' | Set-Content -LiteralPath (Join-Path $source 'exemplo.txt') -Encoding UTF8
     $item = New-MnemoItem -Id 'Teste' -Name 'Pasta de exemplo' -Path $source -Relative 'dados\Teste'
     $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Percent=0; Current=''; Error=''; Result=$null })
-    Invoke-MnemoBackup -Root $drive -Items @($item) -Wifi $false -State $state
+    Invoke-MnemoBackup -Root $drive -Items @($item) -Wifi $false -State $state -SkipApps $true
     if ($state.Error -or -not $state.Result -or $state.Result.Result -eq 'Cancelado') { throw ('Falha no backup de teste: ' + $state.Error) }
     $backup = $state.Result.Backup
     $manifest = Read-MnemoManifest -BackupPath $backup
@@ -288,6 +288,10 @@ function Start-MnemoBackupFromForm {
         $answer = [System.Windows.Forms.MessageBox]::Show('Outlook ou navegadores estão abertos. Quer tentar fechá-los antes do backup?', 'MnemoSync', 'YesNoCancel', 'Warning')
         if ($answer -eq 'Cancel') { return }
         if ($answer -eq 'Yes') { foreach ($process in $open) { [void]$process.CloseMainWindow() } }
+    }
+    if (-not (Test-MnemoWinget)) {
+        $answer = [System.Windows.Forms.MessageBox]::Show('O winget não foi encontrado. A lista do registro será salva. Quer abrir o Instalador de Aplicativo na Microsoft Store?', 'MnemoSync', 'YesNo', 'Information')
+        if ($answer -eq 'Yes') { Open-MnemoWingetStore }
     }
     $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Percent=0; Current=''; Error=''; Result=$null })
     Show-MnemoProgress -Title 'Backup em andamento' -State $state

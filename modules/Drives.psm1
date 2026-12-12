@@ -10,6 +10,9 @@ function Get-MnemoDrives {
             if ($disk.DriveType -eq 3) {
                 $external = $false
                 try {
+                    $driveLetter = $disk.DeviceID.TrimEnd(':')
+                    $storageDisk = Get-Partition -DriveLetter $driveLetter -ErrorAction SilentlyContinue | Get-Disk -ErrorAction SilentlyContinue
+                    if ($storageDisk.BusType -in @('USB', 'SD', 'FireWire')) { $external = $true }
                     foreach ($partition in @(Get-CimAssociatedInstance -InputObject $disk -Association Win32_LogicalDiskToPartition -ErrorAction Stop)) {
                         foreach ($physical in @(Get-CimAssociatedInstance -InputObject $partition -Association Win32_DiskDriveToDiskPartition -ErrorAction Stop)) {
                             if ($physical.InterfaceType -eq 'USB' -or $physical.PNPDeviceID -like 'USBSTOR*') { $external = $true }
