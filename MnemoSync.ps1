@@ -1,8 +1,8 @@
-param([switch]$Teste)
+﻿param([switch]$Teste)
 
 $ErrorActionPreference = 'Stop'
 $modules = Join-Path $PSScriptRoot 'modules'
-foreach ($name in @('Log','Drives','Manifest','Historico','Apps','Backup','Restore')) {
+foreach ($name in @('Archive','Log','Drives','Manifest','Historico','Apps','Backup','Restore')) {
     Import-Module (Join-Path $modules ($name + '.psm1')) -Force
 }
 
@@ -15,10 +15,11 @@ function Invoke-MnemoTest {
     'Arquivo de teste do MnemoSync.' | Set-Content -LiteralPath (Join-Path $source 'exemplo.txt') -Encoding UTF8
     $item = New-MnemoItem -Id 'Teste' -Name 'Pasta de exemplo' -Path $source -Relative 'dados\Teste'
     $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Percent=0; Current=''; Error=''; Result=$null })
-    Invoke-MnemoBackup -Root $drive -Items @($item) -Wifi $false -State $state -SkipApps $true
+    $archive = Join-Path (Join-Path $drive 'MnemoSync') 'BACKUP_TESTE.zip'
+    Invoke-MnemoBackup -Root $drive -Items @($item) -Wifi $false -State $state -SkipApps $true -ArchivePath $archive
     if ($state.Error -or -not $state.Result -or $state.Result.Result -eq 'Cancelado') { throw ('Falha no backup de teste: ' + $state.Error) }
     $backup = $state.Result.Backup
-    $manifest = Read-MnemoManifest -BackupPath $backup
+    $manifest = Read-MnemoArchiveManifest -ArchivePath $backup
     $state2 = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Percent=0; Current=''; Error=''; Result=$null; AppStatuses=[hashtable]::Synchronized(@{}) })
     Invoke-MnemoRestore -BackupPath $backup -Manifest $manifest -Items @($manifest.itens) -AppIds @() -Wifi $false -Policy 'Pular' -State $state2 -DestinationOverrides @{ Test=$target }
     if ($state2.Error -or -not (Test-Path -LiteralPath (Join-Path $target 'exemplo.txt'))) { throw ('Falha na restauração de teste: ' + $state2.Error) }
@@ -50,17 +51,19 @@ $script:form.Size = New-Object System.Drawing.Size(900, 650)
 $script:form.MinimumSize = New-Object System.Drawing.Size(900, 650)
 $script:form.StartPosition = 'CenterScreen'
 $script:form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
-$script:form.BackColor = [System.Drawing.Color]::White
+$script:form.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 251)
 $script:job = $null
 $script:knownBackups = @()
 
 function New-MnemoLabel {
-    param([string]$Text, [int]$X, [int]$Y, [int]$Width = 800, [int]$Height = 28, [int]$Size = 10)
+    param([string]$Text, [int]$X, [int]$Y, [int]$Width = 800, [int]$Height = 28, [int]$Size = 10, [bool]$Bold = $false)
     $control = New-Object System.Windows.Forms.Label
     $control.Text = $Text
     $control.Location = New-Object System.Drawing.Point($X, $Y)
     $control.Size = New-Object System.Drawing.Size($Width, $Height)
-    $control.Font = New-Object System.Drawing.Font('Segoe UI', $Size)
+    $style = if ($Bold) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
+    $control.Font = New-Object System.Drawing.Font('Segoe UI', $Size, $style)
+    $control.ForeColor = [System.Drawing.Color]::FromArgb(42, 53, 68)
     return $control
 }
 
@@ -70,16 +73,35 @@ function New-MnemoButton {
     $button.Text = $Text
     $button.Location = New-Object System.Drawing.Point($X, $Y)
     $button.Size = New-Object System.Drawing.Size($Width, 38)
-    $button.FlatStyle = 'System'
+    $button.FlatStyle = 'Flat'
+    $button.FlatAppearance.BorderSize = 0
+    $button.BackColor = [System.Drawing.Color]::FromArgb(34, 74, 125)
+    $button.ForeColor = [System.Drawing.Color]::White
+    $button.Cursor = [System.Windows.Forms.Cursors]::Hand
     return $button
+}
+
+function Invoke-MnemoUi {
+    param([scriptblock]$Action)
+    try { & $Action }
+    catch { [System.Windows.Forms.MessageBox]::Show($_.Exception.ToString(), 'MnemoSync', 'OK', 'Error') | Out-Null }
 }
 
 function New-MnemoPage {
     param([string]$Title)
     $script:form.Controls.Clear()
-    $script:form.Controls.Add((New-MnemoLabel -Text $Title -X 24 -Y 18 -Width 830 -Height 43 -Size 18))
+    $header = New-Object System.Windows.Forms.Panel
+    $header.Location = New-Object System.Drawing.Point(0, 0)
+    $header.Size = New-Object System.Drawing.Size(900, 56)
+    $header.BackColor = [System.Drawing.Color]::FromArgb(29, 54, 86)
+    $titleLabel = New-MnemoLabel -Text $Title -X 24 -Y 11 -Width 820 -Height 38 -Size 18 -Bold $true
+    $titleLabel.ForeColor = [System.Drawing.Color]::White
+    $header.Controls.Add($titleLabel)
+    $script:form.Controls.Add($header)
     if ($Title -ne 'MnemoSync') {
         $back = New-MnemoButton -Text 'Voltar' -X 24 -Y 550 -Width 110
+        $back.BackColor = [System.Drawing.Color]::FromArgb(225, 230, 236)
+        $back.ForeColor = [System.Drawing.Color]::FromArgb(42, 53, 68)
         $back.Add_Click({ Show-MnemoHome })
         $script:form.Controls.Add($back)
     }
@@ -105,12 +127,12 @@ function Show-MnemoText {
 function Show-MnemoDetails {
     param([string]$Path, [string]$Pending = '')
     $text = Read-MnemoLog -Path $Path
-    if ($Pending -and (Test-Path -LiteralPath $Pending)) { $text += "`r`n`r`nFalta fazer à mão:`r`n" + (Get-Content -LiteralPath $Pending -Raw -Encoding UTF8) }
+    if ($Pending) { $text += "`r`n`r`nFalta fazer à mão:`r`n" + (Read-MnemoLog -Path $Pending) }
     Show-MnemoText -Title 'Detalhes' -Text $text
 }
 
 function Start-MnemoWorker {
-    param([string]$ModuleName, [string]$FunctionName, [object[]]$Arguments, [hashtable]$State, [scriptblock]$OnDone)
+    param([string]$ModuleName, [string]$FunctionName, [hashtable]$Parameters, [hashtable]$State, [scriptblock]$OnDone)
     $runspace = [runspacefactory]::CreateRunspace()
     $runspace.ApartmentState = 'STA'
     $runspace.ThreadOptions = 'ReuseThread'
@@ -122,7 +144,7 @@ param($ModuleDir, $ModuleName, $Name, $Values)
 Import-Module (Join-Path $ModuleDir ($ModuleName + '.psm1')) -Force
 & $Name @Values
 '@
-    [void]$ps.AddScript($code).AddArgument($modules).AddArgument($ModuleName).AddArgument($FunctionName).AddArgument($Arguments)
+    [void]$ps.AddScript($code).AddArgument($modules).AddArgument($ModuleName).AddArgument($FunctionName).AddArgument($Parameters)
     $handle = $ps.BeginInvoke()
     $script:job = [pscustomobject]@{ PowerShell=$ps; Runspace=$runspace; Handle=$handle; State=$State; OnDone=$OnDone }
 }
@@ -144,9 +166,13 @@ $script:timer.Add_Tick({
     $job = $script:job
     $script:job = $null
     try { $job.PowerShell.EndInvoke($job.Handle) | Out-Null } catch { $state.Error = $_.Exception.Message }
+    if (-not $state.Error -and -not $state.Result -and $job.PowerShell.Streams.Error.Count -gt 0) {
+        $state.Error = [string]$job.PowerShell.Streams.Error[0]
+    }
+    if (-not $state.Error -and -not $state.Result) { $state.Error = 'O trabalho terminou sem resultado. Verifique o HD e tente novamente.' }
     $job.PowerShell.Dispose()
     $job.Runspace.Dispose()
-    & $job.OnDone $state
+    & ($job.OnDone) $state
 })
 $script:timer.Start()
 
@@ -177,14 +203,22 @@ function Show-MnemoHome {
     $script:progressBar = $null
     $script:appList = $null
     New-MnemoPage -Title 'MnemoSync'
-    $script:form.Controls.Add((New-MnemoLabel -Text 'A memória do seu PC' -X 26 -Y 64 -Width 800 -Size 11))
-    $backup = New-MnemoButton -Text 'Fazer backup' -X 280 -Y 190 -Width 320
-    $restore = New-MnemoButton -Text 'Restaurar' -X 280 -Y 255 -Width 320
-    $history = New-MnemoButton -Text 'Histórico' -X 280 -Y 320 -Width 320
-    $backup.Add_Click({ Show-MnemoBackup })
-    $restore.Add_Click({ Show-MnemoRestore })
-    $history.Add_Click({ Show-MnemoHistory })
+    $script:form.Controls.Add((New-MnemoLabel -Text 'A memória do seu PC' -X 26 -Y 78 -Width 800 -Size 11))
+    $card = New-Object System.Windows.Forms.Panel
+    $card.Location = New-Object System.Drawing.Point(175, 140)
+    $card.Size = New-Object System.Drawing.Size(550, 310)
+    $card.BackColor = [System.Drawing.Color]::White
+    $script:form.Controls.Add($card)
+    $backup = New-MnemoButton -Text 'Fazer backup' -X 205 -Y 170 -Width 490
+    $restore = New-MnemoButton -Text 'Restaurar' -X 205 -Y 255 -Width 490
+    $history = New-MnemoButton -Text 'Histórico' -X 205 -Y 340 -Width 490
+    $backup.Add_Click({ Invoke-MnemoUi { Show-MnemoBackup } })
+    $restore.Add_Click({ Invoke-MnemoUi { Show-MnemoRestore } })
+    $history.Add_Click({ Invoke-MnemoUi { Show-MnemoHistory } })
     $script:form.Controls.AddRange(@($backup,$restore,$history))
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Escolha o que salvar e onde guardar o arquivo.' -X 205 -Y 211 -Width 490 -Size 9))
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Recupere arquivos e programas de um backup.' -X 205 -Y 296 -Width 490 -Size 9))
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Veja o que foi feito e abra os registros.' -X 205 -Y 381 -Width 490 -Size 9))
     $script:knownBackups = @(Find-MnemoBackups -Roots @((Get-MnemoDrives -IncludeAll | ForEach-Object { $_.Root })))
     if ($script:knownBackups.Count -gt 0) {
         $latest = $script:knownBackups[0]
@@ -203,27 +237,51 @@ function Update-MnemoBackupTotal {
         if ($i -eq $ChangingIndex) { $checked = $NewChecked }
         if ($checked) { $sum += [long]$script:backupItems[$i].tamanhoBytes }
     }
-    $script:backupTotal.Text = ('Total estimado: {0:N2} GB (mais 10% de margem no HD)' -f ($sum / 1GB))
+    $script:backupTotal.Text = ('Dados escolhidos: {0:N2} GB. Espaço necessário no HD: até {1:N2} GB.' -f ($sum / 1GB), ($sum * 2.1 / 1GB))
 }
 
 function Show-MnemoBackup {
     New-MnemoPage -Title 'Fazer backup'
     $script:backupDrives = @(Get-MnemoDrives)
-    $script:backupItems = @(Get-MnemoDefaultItems)
-    $script:form.Controls.Add((New-MnemoLabel -Text 'HD de destino' -X 24 -Y 70))
-    $drive = New-Object System.Windows.Forms.ComboBox
-    $drive.DropDownStyle = 'DropDownList'
-    $drive.Location = New-Object System.Drawing.Point(24, 100)
-    $drive.Size = New-Object System.Drawing.Size(830, 30)
-    foreach ($d in $script:backupDrives) { [void]$drive.Items.Add($d.Display) }
-    if ($drive.Items.Count -eq 1) { $drive.SelectedIndex = 0 }
-    $script:backupDrive = $drive
-    $script:form.Controls.Add($drive)
-    $script:form.Controls.Add((New-MnemoLabel -Text 'O que salvar' -X 24 -Y 148))
+    try { $script:backupItems = @(Get-MnemoDefaultItems) }
+    catch {
+        [System.Windows.Forms.MessageBox]::Show(('Não foi possível listar as pastas padrão.' + "`r`n`r`n" + $_.Exception.ToString()), 'MnemoSync', 'OK', 'Error') | Out-Null
+        return
+    }
+    $script:form.Controls.Add((New-MnemoLabel -Text '1. Onde salvar' -X 24 -Y 72 -Width 800 -Bold $true))
+    $path = New-Object System.Windows.Forms.TextBox
+    $path.Location = New-Object System.Drawing.Point(24, 105)
+    $path.Size = New-Object System.Drawing.Size(650, 30)
+    $path.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    if ($script:backupDrives.Count -eq 1) {
+        $name = 'BACKUP_{0}_{1}.zip' -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy-MM-dd_HHmm')
+        $path.Text = Join-Path (Join-Path $script:backupDrives[0].Root 'MnemoSync') $name
+    }
+    $script:backupPath = $path
+    $script:form.Controls.Add($path)
+    $browse = New-MnemoButton -Text 'Escolher...' -X 686 -Y 101 -Width 168
+    $browse.Add_Click({
+        $dialog = New-Object System.Windows.Forms.SaveFileDialog
+        $dialog.Title = 'Escolha o arquivo do backup'
+        $dialog.Filter = 'Backup do MnemoSync (*.zip)|*.zip'
+        $dialog.DefaultExt = 'zip'
+        if ($script:backupPath.Text) {
+            $parent = [IO.Path]::GetDirectoryName($script:backupPath.Text)
+            $allowed = @($script:backupDrives | Where-Object { $parent -eq (Join-Path $_.Root 'MnemoSync') }).Count -gt 0
+            if ($allowed -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+            $dialog.InitialDirectory = $parent
+            $dialog.FileName = [IO.Path]::GetFileName($script:backupPath.Text)
+        }
+        if ($dialog.ShowDialog() -eq 'OK') { $script:backupPath.Text = $dialog.FileName }
+    })
+    $script:form.Controls.Add($browse)
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Escolha um arquivo .zip em um HD externo. Nada será salvo no disco C:.' -X 24 -Y 142 -Width 830 -Size 9))
+    $script:form.Controls.Add((New-MnemoLabel -Text '2. O que salvar' -X 24 -Y 171 -Width 800 -Bold $true))
     $checks = New-Object System.Windows.Forms.CheckedListBox
     $checks.CheckOnClick = $true
-    $checks.Location = New-Object System.Drawing.Point(24, 180)
-    $checks.Size = New-Object System.Drawing.Size(830, 255)
+    $checks.Location = New-Object System.Drawing.Point(24, 204)
+    $checks.Size = New-Object System.Drawing.Size(830, 230)
+    $checks.BackColor = [System.Drawing.Color]::White
     foreach ($item in $script:backupItems) { [void]$checks.Items.Add(('{0} ({1:N2} GB)' -f $item.nome, ($item.tamanhoBytes / 1GB)), $true) }
     $script:wifiIndex = $checks.Items.Add('Redes Wi-Fi salvas', $true)
     $script:appsIndex = $checks.Items.Add('Lista de programas', $true)
@@ -234,10 +292,10 @@ function Show-MnemoBackup {
         Update-MnemoBackupTotal -ChangingIndex $e.Index -NewChecked ($e.NewValue -eq [System.Windows.Forms.CheckState]::Checked)
     })
     $script:form.Controls.Add($checks)
-    $script:backupTotal = New-MnemoLabel -Text '' -X 24 -Y 452 -Width 650
+    $script:backupTotal = New-MnemoLabel -Text '' -X 24 -Y 449 -Width 650
     $script:form.Controls.Add($script:backupTotal)
     Update-MnemoBackupTotal
-    $add = New-MnemoButton -Text 'Adicionar pasta' -X 24 -Y 490 -Width 180
+    $add = New-MnemoButton -Text 'Adicionar pasta' -X 24 -Y 485 -Width 180
     $add.Add_Click({
         $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
         if ($dialog.ShowDialog() -ne 'OK') { return }
@@ -258,14 +316,23 @@ function Show-MnemoBackup {
     })
     $script:form.Controls.Add($add)
     $start = New-MnemoButton -Text 'Começar backup' -X 674 -Y 550 -Width 180
-    $start.Add_Click({ Start-MnemoBackupFromForm })
+    $start.Add_Click({ Invoke-MnemoUi { Start-MnemoBackupFromForm } })
     $script:form.Controls.Add($start)
     if ($script:backupDrives.Count -eq 0) { [System.Windows.Forms.MessageBox]::Show('Nenhum HD externo foi encontrado.', 'MnemoSync') | Out-Null }
 }
 
 function Start-MnemoBackupFromForm {
-    if ($script:backupDrive.SelectedIndex -lt 0) { [System.Windows.Forms.MessageBox]::Show('Escolha o HD de destino.', 'MnemoSync') | Out-Null; return }
-    $drive = $script:backupDrives[$script:backupDrive.SelectedIndex]
+    try { $archivePath = [IO.Path]::GetFullPath($script:backupPath.Text) }
+    catch { [System.Windows.Forms.MessageBox]::Show('Escolha o caminho do arquivo .zip.', 'MnemoSync') | Out-Null; return }
+    if (-not ([IO.Path]::GetExtension($archivePath)).Equals('.zip', [StringComparison]::OrdinalIgnoreCase)) { [System.Windows.Forms.MessageBox]::Show('O arquivo precisa terminar em .zip.', 'MnemoSync') | Out-Null; return }
+    $drive = $script:backupDrives | Where-Object { [IO.Path]::GetPathRoot($archivePath) -eq $_.Root } | Select-Object -First 1
+    if (-not $drive) { [System.Windows.Forms.MessageBox]::Show('Escolha um HD externo. O disco C: não pode ser usado.', 'MnemoSync') | Out-Null; return }
+    $expected = Join-Path $drive.Root 'MnemoSync'
+    if (-not ([IO.Path]::GetDirectoryName($archivePath)).Equals($expected, [StringComparison]::OrdinalIgnoreCase)) {
+        [System.Windows.Forms.MessageBox]::Show(('Salve o arquivo dentro de ' + $expected + '.'), 'MnemoSync') | Out-Null
+        return
+    }
+    if (Test-Path -LiteralPath $archivePath) { [System.Windows.Forms.MessageBox]::Show('Já existe um backup com esse nome. Escolha outro arquivo.', 'MnemoSync') | Out-Null; return }
     $selected = @()
     for ($i=0; $i -lt $script:backupItems.Count; $i++) { if ($script:backupChecks.GetItemChecked($i)) { $selected += $script:backupItems[$i] } }
     $base = Join-Path $drive.Root 'MnemoSync'
@@ -277,7 +344,7 @@ function Start-MnemoBackupFromForm {
     }
     $bytes = [long]0
     foreach ($item in $selected) { $bytes += [long]$item.tamanhoBytes }
-    $required = [long][math]::Ceiling($bytes * 1.1)
+    $required = [long][math]::Ceiling($bytes * 2.1)
     if ($drive.FreeBytes -lt $required) {
         $missing = ($required - $drive.FreeBytes) / 1GB
         [System.Windows.Forms.MessageBox]::Show(('Espaço insuficiente no HD. Faltam {0:N2} GB.' -f $missing), 'MnemoSync') | Out-Null
@@ -303,7 +370,7 @@ function Start-MnemoBackupFromForm {
         $text = ("{0}`r`n{1} itens salvos`r`n{2} arquivos`r`n{3:N2} GB`r`n{4} segundo(s)`r`n{5} erro(s)" -f $r.Result, $r.Items, $r.Files, ($r.Bytes / 1GB), $r.Seconds, $r.Errors)
         Show-MnemoResult -Title 'Backup concluído' -Summary $text -Log $r.Log
     }
-    Start-MnemoWorker -ModuleName 'Backup' -FunctionName 'Invoke-MnemoBackup' -Arguments @($drive.Root, $selected, [bool]$wifi, $state) -State $state -OnDone $done
+    Start-MnemoWorker -ModuleName 'Backup' -FunctionName 'Invoke-MnemoBackup' -Parameters @{ Root=$drive.Root; Items=$selected; Wifi=[bool]$wifi; State=$state; ArchivePath=$archivePath } -State $state -OnDone $done
 }
 
 function Show-MnemoRestore {
@@ -338,7 +405,7 @@ function Show-MnemoRestore {
     $script:wifiCheck.Size = New-Object System.Drawing.Size(300, 28)
     $script:form.Controls.Add($script:wifiCheck)
     $start = New-MnemoButton -Text 'Começar restauração' -X 654 -Y 550 -Width 200
-    $start.Add_Click({ Start-MnemoRestoreFromForm })
+    $start.Add_Click({ Invoke-MnemoUi { Start-MnemoRestoreFromForm } })
     $script:form.Controls.Add($start)
     if ($script:knownBackups.Count -gt 0) { $script:restoreCombo.SelectedIndex = 0 }
     else { [System.Windows.Forms.MessageBox]::Show('Nenhum backup do MnemoSync foi encontrado.', 'MnemoSync') | Out-Null }
@@ -351,11 +418,12 @@ function Update-MnemoRestoreSelection {
     $script:selectedBackup = $backup
     $script:appList.Items.Clear()
     $script:dataList.Items.Clear()
-    $script:appIds = @(Read-MnemoWingetIds -Path (Join-Path $backup.Path 'apps\winget.json'))
+    $wingetPath = if ($backup.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { $backup.Path + '!apps/winget.json' } else { Join-Path $backup.Path 'apps\winget.json' }
+    $script:appIds = @(Read-MnemoWingetIds -Path $wingetPath)
     $installed = @()
     if (Test-MnemoWinget) {
-        $current = Join-Path $backup.Path 'apps\winget_atual.json'
-        $inspectLog = Join-Path $backup.Path 'apps\consulta.txt'
+        $current = Join-Path $backup.Root 'winget_atual.json'
+        $inspectLog = Join-Path $backup.Root 'consulta_programas.txt'
         try { $installed = @(Get-MnemoInstalledWingetIds -Path $current -LogPath $inspectLog) } catch { $installed = @() }
     }
     foreach ($id in $script:appIds) {
@@ -365,7 +433,11 @@ function Update-MnemoRestoreSelection {
     }
     $script:dataItems = @($backup.Manifest.itens)
     foreach ($item in $script:dataItems) { [void]$script:dataList.Items.Add($item.nome, $true) }
-    $script:wifiCheck.Checked = @(Get-ChildItem -LiteralPath (Join-Path $backup.Path 'wifi') -Filter '*.xml' -ErrorAction SilentlyContinue).Count -gt 0
+    if ($backup.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) {
+        $script:wifiCheck.Checked = @((Get-MnemoArchiveEntries -ArchivePath $backup.Path) | Where-Object { $_ -match '^wifi/.+\.xml$' }).Count -gt 0
+    } else {
+        $script:wifiCheck.Checked = @(Get-ChildItem -LiteralPath (Join-Path $backup.Path 'wifi') -Filter '*.xml' -ErrorAction SilentlyContinue).Count -gt 0
+    }
     if (-not (Test-MnemoWinget) -and $script:appIds.Count -gt 0) {
         $answer = [System.Windows.Forms.MessageBox]::Show('O winget não foi encontrado. Quer abrir o Instalador de Aplicativo na Microsoft Store?', 'MnemoSync', 'YesNo', 'Information')
         if ($answer -eq 'Yes') { Open-MnemoWingetStore }
@@ -417,7 +489,7 @@ function Start-MnemoRestoreFromForm {
         $text = ("{0}`r`n{1} programa(s) instalado(s)`r`n{2} item(ns) restaurado(s)`r`n{3} segundo(s)`r`n{4} erro(s)" -f $r.Result, $r.Installed, $r.Restored, $r.Seconds, $r.Errors)
         Show-MnemoResult -Title 'Restauração concluída' -Summary $text -Log $r.Log -Pending $r.PendingPath
     }
-    Start-MnemoWorker -ModuleName 'Restore' -FunctionName 'Invoke-MnemoRestore' -Arguments @($backup.Path, $backup.Manifest, $items, $apps, $wifi, $policy, $state) -State $state -OnDone $done
+    Start-MnemoWorker -ModuleName 'Restore' -FunctionName 'Invoke-MnemoRestore' -Parameters @{ BackupPath=$backup.Path; Manifest=$backup.Manifest; Items=$items; AppIds=$apps; Wifi=$wifi; Policy=$policy; State=$state } -State $state -OnDone $done
 }
 
 function Show-MnemoHistory {
@@ -453,7 +525,7 @@ function Show-MnemoHistory {
         $log = Resolve-MnemoHistoryPath -Root $item.Root -Path $item.Entry.log
         $pending = Resolve-MnemoHistoryPath -Root $item.Root -Path $item.Entry.pendencias
         $box.Text = Read-MnemoLog -Path $log
-        if ($pending -and (Test-Path -LiteralPath $pending)) { $box.Text += "`r`n`r`nFalta fazer à mão:`r`n" + (Get-Content -LiteralPath $pending -Raw -Encoding UTF8) }
+        if ($pending) { $box.Text += "`r`n`r`nFalta fazer à mão:`r`n" + (Read-MnemoLog -Path $pending) }
     }.GetNewClosure())
     $copy = New-MnemoButton -Text 'Copiar' -X 674 -Y 550 -Width 180
     $copy.Add_Click({ if ($box.Text) { [System.Windows.Forms.Clipboard]::SetText($box.Text) } }.GetNewClosure())
@@ -465,8 +537,8 @@ function Show-MnemoResult {
     New-MnemoPage -Title $Title
     $label = New-MnemoLabel -Text $Summary -X 24 -Y 95 -Width 350 -Height 350 -Size 11
     $script:form.Controls.Add($label)
-    if ($Pending -and (Test-Path -LiteralPath $Pending)) {
-        $details = Get-Content -LiteralPath $Pending -Raw -Encoding UTF8
+    if ($Pending) {
+        $details = Read-MnemoLog -Path $Pending
         $script:form.Controls.Add((New-MnemoLabel -Text ('Falta fazer à mão:' + "`r`n" + $details) -X 380 -Y 95 -Width 470 -Height 380))
     }
     $button = New-MnemoButton -Text 'Ver detalhes' -X 674 -Y 550 -Width 180

@@ -1,4 +1,4 @@
-function Get-MnemoHistory {
+﻿function Get-MnemoHistory {
     param([string]$Root)
     $path = Join-Path $Root 'historico.json'
     if (-not (Test-Path -LiteralPath $path)) { return @() }

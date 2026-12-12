@@ -1,7 +1,8 @@
-Import-Module (Join-Path $PSScriptRoot 'Log.psm1') -Force
+﻿Import-Module (Join-Path $PSScriptRoot 'Log.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Manifest.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Apps.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Historico.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Archive.psm1') -Force
 
 function Get-MnemoFolder {
     param([string]$Id)
@@ -32,7 +33,8 @@ function Measure-MnemoItem {
         $file = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
         if ($file) { $bytes = [long]$file.Length; $count = 1 }
     } elseif (Test-Path -LiteralPath $Path -PathType Container) {
-        foreach ($file in @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+        Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            $file = $_
             $bytes += [long]$file.Length
             $count++
         }
@@ -65,7 +67,7 @@ function Get-MnemoDefaultItems {
         }
     }
     $firefox = Get-MnemoFolder -Id 'Firefox'
-    if (Test-Path -LiteralPath $firefox -PathType Container) {
+    if ($firefox -and (Test-Path -LiteralPath $firefox -PathType Container)) {
         foreach ($dir in @(Get-ChildItem -LiteralPath $firefox -Directory -ErrorAction SilentlyContinue)) {
             $items += New-MnemoItem -Id ('Firefox:' + $dir.Name) -Name ('Firefox - ' + $dir.Name) -Path $dir.FullName -Relative ('dados\Firefox\' + $dir.Name)
         }
@@ -86,15 +88,18 @@ function Invoke-MnemoRobocopy {
 }
 
 function Invoke-MnemoBackup {
-    param([string]$Root, [object[]]$Items, [bool]$Wifi, [hashtable]$State, [bool]$SkipApps = $false)
+    param([string]$Root, [object[]]$Items, [bool]$Wifi, [hashtable]$State, [bool]$SkipApps = $false, [string]$ArchivePath = '')
     $started = Get-Date
     $base = Join-Path $Root 'MnemoSync'
     New-Item -ItemType Directory -Path $base -Force | Out-Null
     $stamp = Get-Date -Format 'yyyy-MM-dd_HHmm'
     $name = 'BACKUP_{0}_{1}' -f (($env:COMPUTERNAME -replace '[^A-Za-z0-9_-]', '_')), $stamp
-    $backup = Join-Path $base $name
-    $suffix = 2
-    while (Test-Path -LiteralPath $backup) { $backup = Join-Path $base ($name + '_' + $suffix); $suffix++ }
+    if ($ArchivePath) { $backup = Join-Path $base ('_trabalho_' + [guid]::NewGuid().ToString('N')) }
+    else {
+        $backup = Join-Path $base $name
+        $suffix = 2
+        while (Test-Path -LiteralPath $backup) { $backup = Join-Path $base ($name + '_' + $suffix); $suffix++ }
+    }
     New-Item -ItemType Directory -Path $backup -Force | Out-Null
     $log = Join-Path $backup 'logs\backup.txt'
     New-Item -ItemType Directory -Path (Split-Path -Parent $log) -Force | Out-Null
@@ -128,7 +133,7 @@ function Invoke-MnemoBackup {
             if ($State.Cancel) { break }
             $index++
             $State.Current = 'Copiando ' + $item.nome + '...'
-            $State.Percent = [int](100 * ($index - 1) / [math]::Max(1, $Items.Count))
+            $State.Percent = [int](80 * ($index - 1) / [math]::Max(1, $Items.Count))
             $dest = Join-Path $backup $item.relativo
             try {
                 $code = Invoke-MnemoRobocopy -Source $item.origem -Destination $dest -LogPath $log -State $State
@@ -144,8 +149,18 @@ function Invoke-MnemoBackup {
         $result = if ($State.Cancel) { 'Cancelado' } elseif ($errors -gt 0) { 'Concluído com avisos' } else { 'Concluído' }
         if (-not $State.Cancel) { Save-MnemoManifest -BackupPath $backup -Items $saved -TotalBytes $total -FileCount $files | Out-Null }
         Write-MnemoLog -Path $log -Message ('Resultado: {0}. {1} arquivos, {2:N2} GB, {3} erro(s).' -f $result, $files, ($total / 1GB), $errors) | Out-Null
-        Add-MnemoHistory -Root $base -Type 'backup' -Result $result -BackupPath $backup -LogPath $log
-        $State.Result = [pscustomobject]@{ Result=$result; Items=$saved.Count; Files=$files; Bytes=$total; Errors=$errors; Seconds=[int]((Get-Date)-$started).TotalSeconds; Log=$log; Backup=$backup }
+        $storedBackup = $backup
+        $storedLog = $log
+        if ($ArchivePath -and -not $State.Cancel) {
+            $State.Current = 'Compactando backup...'
+            $State.Percent = 85
+            Save-MnemoArchive -Source $backup -ArchivePath $ArchivePath
+            $storedBackup = $ArchivePath
+            $storedLog = $ArchivePath + '!logs/backup.txt'
+        }
+        Add-MnemoHistory -Root $base -Type 'backup' -Result $result -BackupPath $storedBackup -LogPath $storedLog
+        $State.Result = [pscustomobject]@{ Result=$result; Items=$saved.Count; Files=$files; Bytes=$total; Errors=$errors; Seconds=[int]((Get-Date)-$started).TotalSeconds; Log=$storedLog; Backup=$storedBackup }
+        if ($ArchivePath -and -not $State.Cancel) { Remove-Item -LiteralPath $backup -Recurse -Force }
     } catch {
         $State.Error = $_.Exception.Message
         try { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; Add-MnemoHistory -Root $base -Type 'backup' -Result 'Falhou' -BackupPath $backup -LogPath $log } catch {}

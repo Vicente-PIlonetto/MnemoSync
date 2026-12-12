@@ -1,3 +1,5 @@
+﻿Import-Module (Join-Path $PSScriptRoot 'Archive.psm1') -Force
+
 function Test-MnemoWinget {
     return [bool](Get-Command winget.exe -ErrorAction SilentlyContinue)
 }
@@ -22,9 +24,10 @@ function Get-MnemoRegistryApps {
 
 function Read-MnemoWingetIds {
     param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return @() }
+    if ($Path -notmatch '^(.+\.zip)!(.+)$' -and -not (Test-Path -LiteralPath $Path)) { return @() }
     try {
-        $json = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+        $content = if ($Path -match '^(.+\.zip)!(.+)$') { Read-MnemoArchiveEntry -ArchivePath $matches[1] -EntryPath $matches[2] } else { Get-Content -LiteralPath $Path -Raw -Encoding UTF8 }
+        $json = $content | ConvertFrom-Json
         $ids = foreach ($source in @($json.Sources)) { foreach ($package in @($source.Packages)) { if ($package.PackageIdentifier) { [string]$package.PackageIdentifier } } }
         return @($ids | Sort-Object -Unique)
     } catch { return @() }

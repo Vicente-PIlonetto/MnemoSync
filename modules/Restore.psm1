@@ -1,7 +1,8 @@
-Import-Module (Join-Path $PSScriptRoot 'Log.psm1') -Force
+﻿Import-Module (Join-Path $PSScriptRoot 'Log.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Backup.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Apps.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Historico.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Archive.psm1') -Force
 
 function Resolve-MnemoDestination {
     param([object]$Item, [object]$Manifest)
@@ -20,10 +21,23 @@ function Resolve-MnemoDestination {
 
 function Test-MnemoConflicts {
     param([string]$BackupPath, [object]$Manifest, [object[]]$Items)
+    $archive = $BackupPath.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)
+    if ($archive) { $entries = @(Get-MnemoArchiveEntries -ArchivePath $BackupPath) }
     foreach ($item in $Items) {
-        $source = Join-Path $BackupPath $item.relativo
         $target = Resolve-MnemoDestination -Item $item -Manifest $Manifest
-        if (-not $target -or -not (Test-Path -LiteralPath $source)) { continue }
+        if (-not $target) { continue }
+        if ($archive) {
+            $prefix = $item.relativo.Replace('\', '/').TrimEnd('/') + '/'
+            foreach ($entry in $entries) {
+                if ($entry.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and -not $entry.EndsWith('/')) {
+                    $relative = $entry.Substring($prefix.Length).Replace('/', '\')
+                    if (Test-Path -LiteralPath (Join-Path $target $relative)) { return $true }
+                }
+            }
+            continue
+        }
+        $source = Join-Path $BackupPath $item.relativo
+        if (-not (Test-Path -LiteralPath $source)) { continue }
         foreach ($file in @(Get-ChildItem -LiteralPath $source -Recurse -File -Force -ErrorAction SilentlyContinue)) {
             $relative = $file.FullName.Substring($source.TrimEnd('\').Length + 1)
             if (Test-Path -LiteralPath (Join-Path $target $relative)) { return $true }
@@ -55,6 +69,13 @@ function Invoke-MnemoRestore {
     param([string]$BackupPath, [object]$Manifest, [object[]]$Items, [string[]]$AppIds, [bool]$Wifi, [string]$Policy, [hashtable]$State, [hashtable]$DestinationOverrides = @{})
     $started = Get-Date
     $root = Split-Path -Parent $BackupPath
+    $archivePath = ''
+    if ($BackupPath.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) {
+        $archivePath = $BackupPath
+        $State.Current = 'Abrindo backup compactado...'
+        $BackupPath = Join-Path $root ('_restauracao_' + [guid]::NewGuid().ToString('N'))
+        Expand-MnemoArchive -ArchivePath $archivePath -Destination $BackupPath
+    }
     $stamp = Get-Date -Format 'yyyy-MM-dd_HHmm'
     $name = $stamp
     $suffix = 2
@@ -125,8 +146,22 @@ function Invoke-MnemoRestore {
         if ($pending.Count -eq 0) { $pending = @('Nenhuma pendência registrada.') }
         $pending | Set-Content -LiteralPath $pendingPath -Encoding UTF8
         Write-MnemoLog -Path $log -Message ('Resultado: {0}. {1} programa(s) instalado(s), {2} item(ns) restaurado(s), {3} erro(s).' -f $result, $installed, $restored, $errors) | Out-Null
-        Add-MnemoHistory -Root $root -Type 'restauração' -Result $result -BackupPath $BackupPath -LogPath $log -PendingPath $pendingPath
-        $State.Result = [pscustomobject]@{ Result=$result; Installed=$installed; Restored=$restored; Errors=$errors; Pending=$pending.Count; PendingPath=$pendingPath; Log=$log; Seconds=[int]((Get-Date)-$started).TotalSeconds }
+        $storedBackup = $BackupPath
+        $storedLog = $log
+        $storedPending = $pendingPath
+        if ($archivePath) {
+            $State.Current = 'Guardando registro da restauração...'
+            $logEntry = 'logs/restauracao_' + $name + '.txt'
+            $pendingEntry = 'relatorios/pendencias_' + $name + '.txt'
+            Add-MnemoArchiveFile -ArchivePath $archivePath -FilePath $log -EntryPath $logEntry
+            Add-MnemoArchiveFile -ArchivePath $archivePath -FilePath $pendingPath -EntryPath $pendingEntry
+            $storedBackup = $archivePath
+            $storedLog = $archivePath + '!' + $logEntry
+            $storedPending = $archivePath + '!' + $pendingEntry
+        }
+        Add-MnemoHistory -Root $root -Type 'restauração' -Result $result -BackupPath $storedBackup -LogPath $storedLog -PendingPath $storedPending
+        $State.Result = [pscustomobject]@{ Result=$result; Installed=$installed; Restored=$restored; Errors=$errors; Pending=$pending.Count; PendingPath=$storedPending; Log=$storedLog; Seconds=[int]((Get-Date)-$started).TotalSeconds }
+        if ($archivePath) { Remove-Item -LiteralPath $BackupPath -Recurse -Force }
     } catch {
         $State.Error = $_.Exception.Message
         try { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; Add-MnemoHistory -Root $root -Type 'restauração' -Result 'Falhou' -BackupPath $BackupPath -LogPath $log -PendingPath $pendingPath } catch {}

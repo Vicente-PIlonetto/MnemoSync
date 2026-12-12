@@ -1,4 +1,5 @@
-Import-Module (Join-Path $PSScriptRoot 'Manifest.psm1') -Force
+﻿Import-Module (Join-Path $PSScriptRoot 'Manifest.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Archive.psm1') -Force
 
 function Get-MnemoDrives {
     param([switch]$IncludeAll)
@@ -18,7 +19,7 @@ function Get-MnemoDrives {
                             if ($physical.InterfaceType -eq 'USB' -or $physical.PNPDeviceID -like 'USBSTOR*') { $external = $true }
                         }
                     }
-                } catch { $external = $false }
+                } catch {}
                 if (-not $external) { continue }
             }
         }
@@ -49,6 +50,12 @@ function Find-MnemoBackups {
             try {
                 $manifest = Read-MnemoManifest -BackupPath $dir.FullName
                 $found += [pscustomobject]@{ Root = $base; Path = $dir.FullName; Manifest = $manifest; Date = [datetime]$manifest.data }
+            } catch { continue }
+        }
+        foreach ($file in @(Get-ChildItem -LiteralPath $base -File -Filter 'BACKUP_*.zip' -ErrorAction SilentlyContinue)) {
+            try {
+                $manifest = Read-MnemoArchiveManifest -ArchivePath $file.FullName
+                $found += [pscustomobject]@{ Root=$base; Path=$file.FullName; Manifest=$manifest; Date=[datetime]$manifest.data }
             } catch { continue }
         }
     }
