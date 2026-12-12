@@ -243,6 +243,13 @@ function Update-MnemoBackupTotal {
     $script:backupTotal.Text = ('Dados escolhidos: {0:N2} GB. Espaço necessário no HD: até {1:N2} GB.' -f ($sum / 1GB), ($sum * 2.1 / 1GB))
 }
 
+function Format-MnemoSize {
+    param([long]$Bytes)
+    if ($Bytes -lt 1MB) { return ('{0:N0} KB' -f [math]::Ceiling($Bytes / 1KB)) }
+    if ($Bytes -lt 1GB) { return ('{0:N1} MB' -f ($Bytes / 1MB)) }
+    return ('{0:N2} GB' -f ($Bytes / 1GB))
+}
+
 function Show-MnemoBackup {
     New-MnemoPage -Title 'Fazer backup'
     $script:backupDrives = @(Get-MnemoDrives)
@@ -279,13 +286,13 @@ function Show-MnemoBackup {
     })
     $script:form.Controls.Add($browse)
     $script:form.Controls.Add((New-MnemoLabel -Text 'Escolha um arquivo .zip em um HD externo. Nada será salvo no disco C:.' -X 24 -Y 142 -Width 830 -Size 9))
-    $script:form.Controls.Add((New-MnemoLabel -Text '2. O que salvar' -X 24 -Y 171 -Width 800 -Bold $true))
+    $script:form.Controls.Add((New-MnemoLabel -Text ('2. O que salvar ({0} itens; role a lista para ver todos)' -f ($script:backupItems.Count + 2)) -X 24 -Y 171 -Width 830 -Bold $true))
     $checks = New-Object System.Windows.Forms.CheckedListBox
     $checks.CheckOnClick = $true
     $checks.Location = New-Object System.Drawing.Point(24, 204)
     $checks.Size = New-Object System.Drawing.Size(830, 230)
     $checks.BackColor = [System.Drawing.Color]::White
-    foreach ($item in $script:backupItems) { [void]$checks.Items.Add(('{0} ({1:N2} GB)' -f $item.nome, ($item.tamanhoBytes / 1GB)), $true) }
+    foreach ($item in $script:backupItems) { [void]$checks.Items.Add(('{0} ({1})' -f $item.nome, (Format-MnemoSize -Bytes $item.tamanhoBytes)), $true) }
     $script:wifiIndex = $checks.Items.Add('Redes Wi-Fi salvas', $true)
     $script:appsIndex = $checks.Items.Add('Lista de programas', $true)
     $script:backupChecks = $checks
@@ -311,7 +318,7 @@ function Show-MnemoBackup {
         $relative = 'dados\Adicionais\' + $id.Replace(':','_')
         $item = New-MnemoItem -Id $id -Name ([IO.Path]::GetFileName($path.TrimEnd('\'))) -Path $path -Relative $relative
         $script:backupItems += $item
-        $script:backupChecks.Items.Insert($script:wifiIndex, ('{0} ({1:N2} GB)' -f $item.nome, ($item.tamanhoBytes / 1GB)))
+        $script:backupChecks.Items.Insert($script:wifiIndex, ('{0} ({1})' -f $item.nome, (Format-MnemoSize -Bytes $item.tamanhoBytes)))
         $script:backupChecks.SetItemChecked($script:wifiIndex, $true)
         $script:wifiIndex++
         $script:appsIndex++

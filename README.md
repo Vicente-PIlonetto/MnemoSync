@@ -14,7 +14,8 @@ The app looks for existing backups when it opens. During restore, it selects the
 
 ## What is saved
 
-- Selected Desktop, Documents, Pictures, Videos, Music, and Downloads folders, plus any folders added by the user.
+- Selected Desktop, Documents, Pictures, Videos, Music, and Downloads folders. MnemoSync also lists other visible folders directly under the current user profile, such as OneDrive or project folders, and lets the user add more folders. When a detected folder contains a known folder, the known folder is copied only once.
+- Selected roaming program settings from `AppData\Roaming`. These settings may contain private account data; keep the backup drive secure.
 - Selected Chrome, Edge, and Firefox profile folders. Close browsers and Outlook before copying files that they may have open.
 - Saved Wi-Fi profiles, if selected. Their XML files can contain passwords in plain text because Windows exports them with `key=clear`. Keep the drive secure.
 - A winget export, a CSV list from the current user and machine uninstall registry keys, and a CSV list of programs that could not be matched to a winget package ID.

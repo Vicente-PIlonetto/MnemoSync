@@ -21,12 +21,13 @@ function Get-MnemoFolder {
         'Chrome' { return (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data') }
         'Edge' { return (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data') }
         'Firefox' { return (Join-Path $env:APPDATA 'Mozilla\Firefox\Profiles') }
+        'Roaming' { return $env:APPDATA }
     }
     return ''
 }
 
 function Measure-MnemoItem {
-    param([string]$Path)
+    param([string]$Path, [string[]]$ExcludedPaths = @())
     $bytes = [long]0
     $count = [long]0
     if (Test-Path -LiteralPath $Path -PathType Leaf) {
@@ -35,20 +36,40 @@ function Measure-MnemoItem {
     } elseif (Test-Path -LiteralPath $Path -PathType Container) {
         Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
             $file = $_
-            $bytes += [long]$file.Length
-            $count++
+            $skip = $false
+            foreach ($excluded in $ExcludedPaths) {
+                if ($file.FullName.StartsWith(($excluded.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) { $skip = $true; break }
+            }
+            if (-not $skip) { $bytes += [long]$file.Length; $count++ }
         }
     }
     return [pscustomobject]@{ Bytes = $bytes; Files = $count }
 }
 
 function New-MnemoItem {
-    param([string]$Id, [string]$Name, [string]$Path, [string]$Relative)
-    $size = Measure-MnemoItem -Path $Path
+    param([string]$Id, [string]$Name, [string]$Path, [string]$Relative, [string[]]$ExcludedPaths = @())
+    $size = Measure-MnemoItem -Path $Path -ExcludedPaths $ExcludedPaths
     return [pscustomobject]@{
         id = $Id; nome = $Name; origem = $Path; relativo = $Relative
         tamanhoBytes = [long]$size.Bytes; numeroArquivos = [long]$size.Files
+        excluidos = @($ExcludedPaths)
     }
+}
+
+function Get-MnemoExtraItems {
+    param([object[]]$KnownItems)
+    if (-not $env:USERPROFILE -or -not (Test-Path -LiteralPath $env:USERPROFILE -PathType Container)) { return @() }
+    $skipAttributes = [int][IO.FileAttributes]::Hidden -bor [int][IO.FileAttributes]::System -bor [int][IO.FileAttributes]::ReparsePoint
+    $items = @()
+    foreach ($dir in @(Get-ChildItem -LiteralPath $env:USERPROFILE -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($dir.Name -eq 'AppData' -or $dir.Name.StartsWith('.') -or (([int]$dir.Attributes -band $skipAttributes) -ne 0)) { continue }
+        $path = $dir.FullName.TrimEnd('\')
+        $insideKnown = @($KnownItems | Where-Object { $path.Equals($_.origem.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -or $path.StartsWith(($_.origem.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase) })
+        if ($insideKnown.Count -gt 0) { continue }
+        $excluded = @($KnownItems | Where-Object { $_.origem.StartsWith(($path + '\'), [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { [string]$_.origem })
+        $items += New-MnemoItem -Id ('Extra:' + $dir.Name) -Name ('Outra pasta: ' + $dir.Name) -Path $path -Relative ('dados\Adicionais\' + $dir.Name) -ExcludedPaths $excluded
+    }
+    return $items
 }
 
 function Get-MnemoDefaultItems {
@@ -58,6 +79,14 @@ function Get-MnemoDefaultItems {
         $path = Get-MnemoFolder -Id $id
         if ($path -and (Test-Path -LiteralPath $path -PathType Container)) { $items += New-MnemoItem -Id $id -Name $names[$id] -Path $path -Relative ('dados\' + $id) }
     }
+    $items += @(Get-MnemoExtraItems -KnownItems $items)
+    $firefox = Get-MnemoFolder -Id 'Firefox'
+    $firefoxDirs = if ($firefox -and (Test-Path -LiteralPath $firefox -PathType Container)) { @(Get-ChildItem -LiteralPath $firefox -Directory -ErrorAction SilentlyContinue) } else { @() }
+    $roaming = Get-MnemoFolder -Id 'Roaming'
+    if ($roaming -and (Test-Path -LiteralPath $roaming -PathType Container)) {
+        $firefoxProfiles = @($firefoxDirs | ForEach-Object { [string]$_.FullName })
+        $items += New-MnemoItem -Id 'Roaming' -Name 'Configurações de programas' -Path $roaming -Relative 'dados\Roaming' -ExcludedPaths $firefoxProfiles
+    }
     foreach ($browser in @('Chrome', 'Edge')) {
         $base = Get-MnemoFolder -Id $browser
         if (-not (Test-Path -LiteralPath $base -PathType Container)) { continue }
@@ -66,11 +95,8 @@ function Get-MnemoDefaultItems {
             $items += New-MnemoItem -Id $id -Name ($browser + ' - ' + $dir.Name) -Path $dir.FullName -Relative ('dados\' + $browser + '\' + $dir.Name)
         }
     }
-    $firefox = Get-MnemoFolder -Id 'Firefox'
-    if ($firefox -and (Test-Path -LiteralPath $firefox -PathType Container)) {
-        foreach ($dir in @(Get-ChildItem -LiteralPath $firefox -Directory -ErrorAction SilentlyContinue)) {
-            $items += New-MnemoItem -Id ('Firefox:' + $dir.Name) -Name ('Firefox - ' + $dir.Name) -Path $dir.FullName -Relative ('dados\Firefox\' + $dir.Name)
-        }
+    foreach ($dir in $firefoxDirs) {
+        $items += New-MnemoItem -Id ('Firefox:' + $dir.Name) -Name ('Firefox - ' + $dir.Name) -Path $dir.FullName -Relative ('dados\Firefox\' + $dir.Name)
     }
     return $items
 }
@@ -136,12 +162,14 @@ function Invoke-MnemoBackup {
             $State.Percent = [int](80 * ($index - 1) / [math]::Max(1, $Items.Count))
             $dest = Join-Path $backup $item.relativo
             try {
-                $code = Invoke-MnemoRobocopy -Source $item.origem -Destination $dest -LogPath $log -State $State
+                $extra = @()
+                if ($item.excluidos) { $extra = @('/XD') + @($item.excluidos | ForEach-Object { '"' + $_ + '"' }) }
+                $code = Invoke-MnemoRobocopy -Source $item.origem -Destination $dest -LogPath $log -State $State -Extra $extra
                 Write-MnemoLog -Path $log -Message ('{0}: robocopy retornou {1}.' -f $item.nome, $code) | Out-Null
                 if ($code -ge 8) { $errors++ }
                 if ($State.Cancel) { break }
                 $size = Measure-MnemoItem -Path $dest
-                $saved += [pscustomobject]@{ id=$item.id; nome=$item.nome; origem=$item.origem; relativo=$item.relativo; tamanhoBytes=[long]$size.Bytes; numeroArquivos=[long]$size.Files }
+                $saved += [pscustomobject]@{ id=$item.id; nome=$item.nome; origem=$item.origem; relativo=$item.relativo; tamanhoBytes=[long]$size.Bytes; numeroArquivos=[long]$size.Files; excluidos=@($item.excluidos) }
                 $total += [long]$size.Bytes
                 $files += [long]$size.Files
             } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message ($item.nome + ': ' + $_.Exception.Message) | Out-Null; $errors++ }
