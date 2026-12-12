@@ -1,0 +1,153 @@
+Import-Module (Join-Path $PSScriptRoot 'Log.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Manifest.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Apps.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Historico.psm1') -Force
+
+function Get-MnemoFolder {
+    param([string]$Id)
+    switch ($Id) {
+        'Desktop' { return [Environment]::GetFolderPath('Desktop') }
+        'Documents' { return [Environment]::GetFolderPath('MyDocuments') }
+        'Pictures' { return [Environment]::GetFolderPath('MyPictures') }
+        'Videos' { return [Environment]::GetFolderPath('MyVideos') }
+        'Music' { return [Environment]::GetFolderPath('MyMusic') }
+        'Downloads' {
+            $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+            $value = (Get-ItemProperty -Path $key -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction SilentlyContinue).'{374DE290-123F-4565-9164-39C4925E467B}'
+            if ($value) { return [Environment]::ExpandEnvironmentVariables($value) }
+            return (Join-Path $env:USERPROFILE 'Downloads')
+        }
+        'Chrome' { return (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data') }
+        'Edge' { return (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data') }
+        'Firefox' { return (Join-Path $env:APPDATA 'Mozilla\Firefox\Profiles') }
+    }
+    return ''
+}
+
+function Measure-MnemoItem {
+    param([string]$Path)
+    $bytes = [long]0
+    $count = [long]0
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        $file = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+        if ($file) { $bytes = [long]$file.Length; $count = 1 }
+    } elseif (Test-Path -LiteralPath $Path -PathType Container) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+            $bytes += [long]$file.Length
+            $count++
+        }
+    }
+    return [pscustomobject]@{ Bytes = $bytes; Files = $count }
+}
+
+function New-MnemoItem {
+    param([string]$Id, [string]$Name, [string]$Path, [string]$Relative)
+    $size = Measure-MnemoItem -Path $Path
+    return [pscustomobject]@{
+        id = $Id; nome = $Name; origem = $Path; relativo = $Relative
+        tamanhoBytes = [long]$size.Bytes; numeroArquivos = [long]$size.Files
+    }
+}
+
+function Get-MnemoDefaultItems {
+    $names = [ordered]@{ Desktop='Área de Trabalho'; Documents='Documentos'; Pictures='Imagens'; Videos='Vídeos'; Music='Músicas'; Downloads='Downloads' }
+    $items = @()
+    foreach ($id in $names.Keys) {
+        $path = Get-MnemoFolder -Id $id
+        if ($path -and (Test-Path -LiteralPath $path -PathType Container)) { $items += New-MnemoItem -Id $id -Name $names[$id] -Path $path -Relative ('dados\' + $id) }
+    }
+    foreach ($browser in @('Chrome', 'Edge')) {
+        $base = Get-MnemoFolder -Id $browser
+        if (-not (Test-Path -LiteralPath $base -PathType Container)) { continue }
+        foreach ($dir in @(Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
+            $id = $browser + ':' + $dir.Name
+            $items += New-MnemoItem -Id $id -Name ($browser + ' - ' + $dir.Name) -Path $dir.FullName -Relative ('dados\' + $browser + '\' + $dir.Name)
+        }
+    }
+    $firefox = Get-MnemoFolder -Id 'Firefox'
+    if (Test-Path -LiteralPath $firefox -PathType Container) {
+        foreach ($dir in @(Get-ChildItem -LiteralPath $firefox -Directory -ErrorAction SilentlyContinue)) {
+            $items += New-MnemoItem -Id ('Firefox:' + $dir.Name) -Name ('Firefox - ' + $dir.Name) -Path $dir.FullName -Relative ('dados\Firefox\' + $dir.Name)
+        }
+    }
+    return $items
+}
+
+function Invoke-MnemoRobocopy {
+    param([string]$Source, [string]$Destination, [string]$LogPath, [hashtable]$State, [string[]]$Extra = @())
+    if (-not (Test-Path -LiteralPath $Source -PathType Container)) { return 8 }
+    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+    $args = @('"' + $Source + '"', '"' + $Destination + '"', '/E', '/COPY:DAT', '/R:1', '/W:1', '/XJ', '/MT:8', '/NP', '/UNILOG+:"' + $LogPath + '"') + $Extra
+    $process = Start-Process -FilePath 'robocopy.exe' -ArgumentList $args -PassThru -NoNewWindow
+    while (-not $process.WaitForExit(250)) {
+        if ($State.Cancel) { $process.Kill(); $process.WaitForExit(); return 16 }
+    }
+    return [int]$process.ExitCode
+}
+
+function Invoke-MnemoBackup {
+    param([string]$Root, [object[]]$Items, [bool]$Wifi, [hashtable]$State)
+    $started = Get-Date
+    $base = Join-Path $Root 'MnemoSync'
+    New-Item -ItemType Directory -Path $base -Force | Out-Null
+    $stamp = Get-Date -Format 'yyyy-MM-dd_HHmm'
+    $name = 'BACKUP_{0}_{1}' -f (($env:COMPUTERNAME -replace '[^A-Za-z0-9_-]', '_')), $stamp
+    $backup = Join-Path $base $name
+    $suffix = 2
+    while (Test-Path -LiteralPath $backup) { $backup = Join-Path $base ($name + '_' + $suffix); $suffix++ }
+    New-Item -ItemType Directory -Path $backup -Force | Out-Null
+    $log = Join-Path $backup 'logs\backup.txt'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $log) -Force | Out-Null
+    $State.LogPath = $log
+    $State.BackupPath = $backup
+    $errors = 0
+    $saved = @()
+    $total = [long]0
+    $files = [long]0
+    try {
+        Write-MnemoLog -Path $log -Message 'Backup iniciado.' | Out-Null
+        $State.Current = 'Salvando lista de programas...'
+        try {
+            $apps = Export-MnemoApps -BackupPath $backup -LogPath $log
+            if (-not $apps.WingetOk) { Write-MnemoLog -Path $log -Level 'AVISO' -Message 'A lista do winget não pôde ser criada. Os programas do registro foram salvos.' | Out-Null; $errors++ }
+        } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; $errors++ }
+        if ($Wifi -and -not $State.Cancel) {
+            $State.Current = 'Salvando redes Wi-Fi...'
+            $wifiPath = Join-Path $backup 'wifi'
+            New-Item -ItemType Directory -Path $wifiPath -Force | Out-Null
+            try {
+                $output = & netsh.exe wlan export profile key=clear "folder=$wifiPath" 2>&1
+                foreach ($line in @($output)) { Write-MnemoLog -Path $log -Message ([string]$line) | Out-Null }
+                if ($LASTEXITCODE -ne 0) { $errors++ }
+            } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; $errors++ }
+        }
+        $index = 0
+        foreach ($item in $Items) {
+            if ($State.Cancel) { break }
+            $index++
+            $State.Current = 'Copiando ' + $item.nome + '...'
+            $State.Percent = [int](100 * ($index - 1) / [math]::Max(1, $Items.Count))
+            $dest = Join-Path $backup $item.relativo
+            try {
+                $code = Invoke-MnemoRobocopy -Source $item.origem -Destination $dest -LogPath $log -State $State
+                Write-MnemoLog -Path $log -Message ('{0}: robocopy retornou {1}.' -f $item.nome, $code) | Out-Null
+                if ($code -ge 8) { $errors++ }
+                if ($State.Cancel) { break }
+                $size = Measure-MnemoItem -Path $dest
+                $saved += [pscustomobject]@{ id=$item.id; nome=$item.nome; origem=$item.origem; relativo=$item.relativo; tamanhoBytes=[long]$size.Bytes; numeroArquivos=[long]$size.Files }
+                $total += [long]$size.Bytes
+                $files += [long]$size.Files
+            } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message ($item.nome + ': ' + $_.Exception.Message) | Out-Null; $errors++ }
+        }
+        $result = if ($State.Cancel) { 'Cancelado' } elseif ($errors -gt 0) { 'Concluído com avisos' } else { 'Concluído' }
+        if (-not $State.Cancel) { Save-MnemoManifest -BackupPath $backup -Items $saved -TotalBytes $total -FileCount $files | Out-Null }
+        Write-MnemoLog -Path $log -Message ('Resultado: {0}. {1} arquivos, {2:N2} GB, {3} erro(s).' -f $result, $files, ($total / 1GB), $errors) | Out-Null
+        Add-MnemoHistory -Root $base -Type 'backup' -Result $result -BackupPath $backup -LogPath $log
+        $State.Result = [pscustomobject]@{ Result=$result; Items=$saved.Count; Files=$files; Bytes=$total; Errors=$errors; Seconds=[int]((Get-Date)-$started).TotalSeconds; Log=$log; Backup=$backup }
+    } catch {
+        $State.Error = $_.Exception.Message
+        try { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; Add-MnemoHistory -Root $base -Type 'backup' -Result 'Falhou' -BackupPath $backup -LogPath $log } catch {}
+    } finally { $State.Percent = 100; $State.Done = $true }
+}
+
+Export-ModuleMember -Function Get-MnemoFolder, Measure-MnemoItem, New-MnemoItem, Get-MnemoDefaultItems, Invoke-MnemoRobocopy, Invoke-MnemoBackup
