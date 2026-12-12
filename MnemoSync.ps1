@@ -204,11 +204,6 @@ function Show-MnemoHome {
     $script:appList = $null
     New-MnemoPage -Title 'MnemoSync'
     $script:form.Controls.Add((New-MnemoLabel -Text 'A memória do seu PC' -X 26 -Y 78 -Width 800 -Size 11))
-    $card = New-Object System.Windows.Forms.Panel
-    $card.Location = New-Object System.Drawing.Point(175, 140)
-    $card.Size = New-Object System.Drawing.Size(550, 310)
-    $card.BackColor = [System.Drawing.Color]::White
-    $script:form.Controls.Add($card)
     $backup = New-MnemoButton -Text 'Fazer backup' -X 205 -Y 170 -Width 490
     $restore = New-MnemoButton -Text 'Restaurar' -X 205 -Y 255 -Width 490
     $history = New-MnemoButton -Text 'Histórico' -X 205 -Y 340 -Width 490
