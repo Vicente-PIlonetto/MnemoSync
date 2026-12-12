@@ -93,6 +93,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
     if (swprintf(command, 32767,
             L"\"%ls\" -NoProfile -ExecutionPolicy Bypass -Sta -Command \"%ls\"",
             powershell, bootstrap) < 0) return 1;
+    SetEnvironmentVariableW(L"MNEMOSYNC_LAUNCHER", self);
     startup.cb = sizeof(startup);
     if (!CreateProcessW(powershell, command, NULL, NULL, FALSE, CREATE_NO_WINDOW,
             NULL, NULL, &startup, &process)) {
@@ -130,11 +131,17 @@ def main() -> None:
         raise RuntimeError('O comando de inicialização passou do limite do Windows.')
     with tempfile.TemporaryDirectory(prefix='MnemoSyncBuild_') as directory:
         source = Path(directory) / 'MnemoSyncLauncher.c'
+        resource = Path(directory) / 'MnemoSync.rc'
+        resource_object = Path(directory) / 'MnemoSyncResource.o'
         source.write_text(launcher_source(bootstrap), encoding='utf-8')
+        resource.write_text(f'1 ICON "{(ROOT / "assets" / "MnemoSync.ico").as_posix()}"\n', encoding='utf-8')
+        subprocess.run([
+            'x86_64-w64-mingw32-windres', '-O', 'coff', '-i', str(resource), '-o', str(resource_object),
+        ], check=True)
         output = ROOT / 'MnemoSync.exe'
         subprocess.run([
             'x86_64-w64-mingw32-gcc', '-municode', '-mwindows', '-O2', '-s',
-            '-o', str(output), str(source), '-lshell32', '-ladvapi32',
+            '-o', str(output), str(source), str(resource_object), '-lshell32', '-ladvapi32',
         ], check=True)
     print(f'{output} ({output.stat().st_size} bytes)')
 

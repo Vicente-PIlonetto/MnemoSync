@@ -52,6 +52,14 @@ $script:form.MinimumSize = New-Object System.Drawing.Size(900, 650)
 $script:form.StartPosition = 'CenterScreen'
 $script:form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
 $script:form.BackColor = [System.Drawing.Color]::FromArgb(246, 248, 251)
+try {
+    if ($env:MNEMOSYNC_LAUNCHER -and (Test-Path -LiteralPath $env:MNEMOSYNC_LAUNCHER)) {
+        $script:form.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($env:MNEMOSYNC_LAUNCHER)
+    } elseif ($PSScriptRoot) {
+        $iconPath = Join-Path $PSScriptRoot 'assets\MnemoSync.ico'
+        if (Test-Path -LiteralPath $iconPath) { $script:form.Icon = [System.Drawing.Icon]::new($iconPath) }
+    }
+} catch {}
 $script:job = $null
 $script:knownBackups = @()
 
