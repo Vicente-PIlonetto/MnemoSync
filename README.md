@@ -8,9 +8,21 @@ MnemoSync runs on Windows 10 and 11 with Windows PowerShell 5.1, WinForms, roboc
 
 1. Run `MnemoSync.exe`. It contains the application and does not extract files. `Iniciar.bat` starts the script version from the project folder.
 2. Approve the Windows administrator prompt.
-3. Connect a backup drive and choose **Fazer backup**, **Restaurar**, or **Histórico**. On the backup screen, choose the folder and ZIP filename, then select the data to include. The ZIP is saved at the exact path chosen on a local or removable drive other than C:.
+3. Connect a backup drive and choose **Create backup**, **Restore**, or **History**. On the backup screen, choose the folder and ZIP filename, then select the data to include. The ZIP is saved at the exact path chosen on a local or removable drive other than C:.
 
 The app looks for existing backups when it opens. During restore, it selects the newest valid backup and marks programs already installed on the current PC. If winget is missing, MnemoSync offers to open the Microsoft Store page for App Installer. Internet access is needed to reinstall programs. The EXE uses Windows PowerShell 5.1 included with Windows 10 and 11.
+
+## Screen wireframes
+
+These wireframes show the current layout and labels. They are not screenshots of a Windows run.
+
+![MnemoSync home screen](assets/wireframes/home.svg)
+
+![Backup screen with ZIP path and selected folders](assets/wireframes/backup.svg)
+
+![Restore screen with apps and files](assets/wireframes/restore.svg)
+
+![History screen with a log and manual steps](assets/wireframes/history.svg)
 
 ## What is saved
 
@@ -29,8 +41,10 @@ MnemoSync does not save license keys or serial numbers, drivers, program install
 
 The ZIP is saved in the folder selected by the user. It contains `manifest.json`, `apps\winget.json`, `apps\todos_programas.csv`, `apps\manuais.csv`, `wifi\*.xml`, `dados\`, `logs\`, and `relatorios\`. MnemoSync keeps `historico.json` and temporary work folders under `X:\MnemoSync\` on the same drive. The history records the ZIP path so the program can find it for restore. A valid manifest has `"formato": "MnemoSync"` and `"versaoFormato": 1`. Temporary folders are removed when the operation succeeds. The drive needs space for the uncompressed copy and the ZIP while the backup runs.
 
-Restore asks once how to handle files that already exist: skip them, replace them, or keep both. With **Manter os dois**, the existing file is renamed before the saved file is copied. MnemoSync does not delete user files. Logs and reports can be read from **Histórico**.
+Restore asks once how to handle files that already exist: skip them, replace them, or keep both. With **Keep both**, the existing file is renamed before the saved file is copied. MnemoSync does not delete user files. Logs and reports can be read from **History**.
 
 ## Local test
 
 On Windows, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\MnemoSync.ps1 -Teste`. This creates an example file, backs it up to a local test folder, restores it to another local folder, and compares the contents. The test path is printed at the end. It does not need an external drive or administrator rights.
+
+`tests/Logic.ps1` also checks a ZIP saved in a chosen folder, backup discovery, restore conflict choices, history, and temporary folder cleanup. On Windows it uses robocopy. On Linux it uses a test copy fixture; that run does not verify WinForms or Windows PowerShell 5.1.
