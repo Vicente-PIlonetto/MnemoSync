@@ -1,4 +1,4 @@
-﻿Import-Module (Join-Path $PSScriptRoot 'Archive.psm1') -Force
+﻿Import-Module (Join-Path $PSScriptRoot 'Archive.psm1')
 
 function Test-MnemoWinget {
     return [bool](Get-Command winget.exe -ErrorAction SilentlyContinue)
@@ -85,7 +85,7 @@ function Get-MnemoInstalledWingetIds {
 
 function Install-MnemoApp {
     param([string]$Id, [string]$LogPath)
-    if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw 'Identificador de programa inválido.' }
+    if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw 'Invalid app ID.' }
     $output = & winget.exe install --id $Id -e --silent --accept-package-agreements --accept-source-agreements 2>&1
     foreach ($line in @($output)) { Add-Content -LiteralPath $LogPath -Value ([string]$line) -Encoding Unicode }
     return ($LASTEXITCODE -eq 0)

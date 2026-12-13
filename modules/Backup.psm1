@@ -1,8 +1,8 @@
-﻿Import-Module (Join-Path $PSScriptRoot 'Log.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'Manifest.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'Apps.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'Historico.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'Archive.psm1') -Force
+﻿Import-Module (Join-Path $PSScriptRoot 'Log.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Manifest.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Apps.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Historico.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Archive.psm1')
 
 function Get-MnemoFolder {
     param([string]$Id)
@@ -69,25 +69,25 @@ function Get-MnemoExtraItems {
         $insideKnown = @($KnownItems | Where-Object { $path.Equals($_.origem.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -or $path.StartsWith(($_.origem.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase) })
         if ($insideKnown.Count -gt 0) { continue }
         $excluded = @($KnownItems | Where-Object { $_.origem.StartsWith(($path + '\'), [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { [string]$_.origem })
-        $items += New-MnemoItem -Id ('Extra:' + $dir.Name) -Name ('Outra pasta: ' + $dir.Name) -Path $path -Relative ('dados\Adicionais\' + $dir.Name) -ExcludedPaths $excluded -State $State
+        $items += New-MnemoItem -Id ('Extra:' + $dir.Name) -Name ('Other folder: ' + $dir.Name) -Path $path -Relative ('dados\Adicionais\' + $dir.Name) -ExcludedPaths $excluded -State $State
     }
     return $items
 }
 
 function Get-MnemoDefaultItems {
     param([hashtable]$State)
-    $names = [ordered]@{ Desktop='Área de Trabalho'; Documents='Documentos'; Pictures='Imagens'; Videos='Vídeos'; Music='Músicas'; Downloads='Downloads' }
+    $names = [ordered]@{ Desktop='Desktop'; Documents='Documents'; Pictures='Pictures'; Videos='Videos'; Music='Music'; Downloads='Downloads' }
     $items = @()
     foreach ($id in $names.Keys) {
         if ($State -and $State.Cancel) { return $items }
         $path = Get-MnemoFolder -Id $id
         if ($path -and (Test-Path -LiteralPath $path -PathType Container)) {
-            if ($State) { $State.Current = 'Verificando ' + $names[$id] + '...' }
+            if ($State) { $State.Current = 'Checking ' + $names[$id] + '...' }
             $items += New-MnemoItem -Id $id -Name $names[$id] -Path $path -Relative ('dados\' + $id) -State $State
         }
     }
     if ($State -and $State.Cancel) { return $items }
-    if ($State) { $State.Current = 'Verificando outras pastas...' }
+    if ($State) { $State.Current = 'Checking other folders...' }
     $items += @(Get-MnemoExtraItems -KnownItems $items -State $State)
     if ($State -and $State.Cancel) { return $items }
     $firefox = Get-MnemoFolder -Id 'Firefox'
@@ -95,8 +95,8 @@ function Get-MnemoDefaultItems {
     $roaming = Get-MnemoFolder -Id 'Roaming'
     if ($roaming -and (Test-Path -LiteralPath $roaming -PathType Container)) {
         $firefoxProfiles = @($firefoxDirs | ForEach-Object { [string]$_.FullName })
-        if ($State) { $State.Current = 'Verificando configurações de programas...' }
-        $items += New-MnemoItem -Id 'Roaming' -Name 'Configurações de programas' -Path $roaming -Relative 'dados\Roaming' -ExcludedPaths $firefoxProfiles -State $State
+        if ($State) { $State.Current = 'Checking program settings...' }
+        $items += New-MnemoItem -Id 'Roaming' -Name 'Program settings' -Path $roaming -Relative 'dados\Roaming' -ExcludedPaths $firefoxProfiles -State $State
     }
     foreach ($browser in @('Chrome', 'Edge')) {
         if ($State -and $State.Cancel) { return $items }
@@ -105,13 +105,13 @@ function Get-MnemoDefaultItems {
         foreach ($dir in @(Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
             if ($State -and $State.Cancel) { return $items }
             $id = $browser + ':' + $dir.Name
-            if ($State) { $State.Current = 'Verificando ' + $browser + '...' }
+            if ($State) { $State.Current = 'Checking ' + $browser + '...' }
             $items += New-MnemoItem -Id $id -Name ($browser + ' - ' + $dir.Name) -Path $dir.FullName -Relative ('dados\' + $browser + '\' + $dir.Name) -State $State
         }
     }
     foreach ($dir in $firefoxDirs) {
         if ($State -and $State.Cancel) { return $items }
-        if ($State) { $State.Current = 'Verificando Firefox...' }
+        if ($State) { $State.Current = 'Checking Firefox...' }
         $items += New-MnemoItem -Id ('Firefox:' + $dir.Name) -Name ('Firefox - ' + $dir.Name) -Path $dir.FullName -Relative ('dados\Firefox\' + $dir.Name) -State $State
     }
     return $items
@@ -166,16 +166,16 @@ function Invoke-MnemoBackup {
     $total = [long]0
     $files = [long]0
     try {
-        Write-MnemoLog -Path $log -Message 'Backup iniciado.' | Out-Null
+        Write-MnemoLog -Path $log -Message 'Backup started.' | Out-Null
         if (-not $SkipApps) {
-            $State.Current = 'Salvando lista de programas...'
+            $State.Current = 'Saving installed programs list...'
             try {
                 $apps = Export-MnemoApps -BackupPath $backup -LogPath $log
-                if (-not $apps.WingetOk) { Write-MnemoLog -Path $log -Level 'AVISO' -Message 'A lista do winget não pôde ser criada. Os programas do registro foram salvos.' | Out-Null; $errors++ }
+                if (-not $apps.WingetOk) { Write-MnemoLog -Path $log -Level 'AVISO' -Message 'winget export failed. The registry app list was saved.' | Out-Null; $errors++ }
             } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; $errors++ }
         }
         if ($Wifi -and -not $State.Cancel) {
-            $State.Current = 'Salvando redes Wi-Fi...'
+            $State.Current = 'Saving Wi-Fi networks...'
             $wifiPath = Join-Path $backup 'wifi'
             New-Item -ItemType Directory -Path $wifiPath -Force | Out-Null
             try {
@@ -188,14 +188,14 @@ function Invoke-MnemoBackup {
         foreach ($item in $Items) {
             if ($State.Cancel) { break }
             $index++
-            $State.Current = 'Copiando ' + $item.nome + '...'
+            $State.Current = 'Copying ' + $item.nome + '...'
             $State.Percent = [int](80 * ($index - 1) / [math]::Max(1, $Items.Count))
             $dest = Join-Path $backup $item.relativo
             try {
                 $extra = @()
                 if ($item.excluidos) { $extra = @('/XD') + @($item.excluidos | ForEach-Object { '"' + $_ + '"' }) }
                 $code = Invoke-MnemoRobocopy -Source $item.origem -Destination $dest -LogPath $log -State $State -Extra $extra
-                Write-MnemoLog -Path $log -Message ('{0}: robocopy retornou {1}.' -f $item.nome, $code) | Out-Null
+                Write-MnemoLog -Path $log -Message ('{0}: robocopy returned {1}.' -f $item.nome, $code) | Out-Null
                 if ($code -ge 8) { $errors++ }
                 if ($State.Cancel) { break }
                 $size = Measure-MnemoItem -Path $dest
@@ -204,13 +204,13 @@ function Invoke-MnemoBackup {
                 $files += [long]$size.Files
             } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message ($item.nome + ': ' + $_.Exception.Message) | Out-Null; $errors++ }
         }
-        $result = if ($State.Cancel) { 'Cancelado' } elseif ($errors -gt 0) { 'Concluído com avisos' } else { 'Concluído' }
+        $result = if ($State.Cancel) { 'Cancelled' } elseif ($errors -gt 0) { 'Finished with warnings' } else { 'Finished' }
         if (-not $State.Cancel) { Save-MnemoManifest -BackupPath $backup -Items $saved -TotalBytes $total -FileCount $files | Out-Null }
-        Write-MnemoLog -Path $log -Message ('Resultado: {0}. {1} arquivos, {2:N2} GB, {3} erro(s).' -f $result, $files, ($total / 1GB), $errors) | Out-Null
+        Write-MnemoLog -Path $log -Message ('Result: {0}. {1} files, {2:N2} GB, {3} errors.' -f $result, $files, ($total / 1GB), $errors) | Out-Null
         $storedBackup = $backup
         $storedLog = $log
         if ($ArchivePath -and -not $State.Cancel) {
-            $State.Current = 'Compactando backup...'
+            $State.Current = 'Compressing backup...'
             $State.Percent = 85
             Save-MnemoArchive -Source $backup -ArchivePath $ArchivePath
             $storedBackup = $ArchivePath
@@ -221,7 +221,7 @@ function Invoke-MnemoBackup {
         if ($ArchivePath -and -not $State.Cancel) { Remove-Item -LiteralPath $backup -Recurse -Force }
     } catch {
         $State.Error = $_.Exception.Message
-        try { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; Add-MnemoHistory -Root $base -Type 'backup' -Result 'Falhou' -BackupPath $backup -LogPath $log } catch {}
+        try { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; Add-MnemoHistory -Root $base -Type 'backup' -Result 'Failed' -BackupPath $backup -LogPath $log } catch {}
     } finally { $State.Percent = 100; $State.Done = $true }
 }
 

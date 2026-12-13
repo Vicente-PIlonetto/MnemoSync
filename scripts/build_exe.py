@@ -28,7 +28,7 @@ def bundle_source(modules: str) -> str:
 $ErrorActionPreference = 'Stop'
 $modules = Join-Path $PSScriptRoot 'modules'
 foreach ($name in @('Archive','Log','Drives','Manifest','Historico','Apps','Backup','Restore')) {
-    Import-Module (Join-Path $modules ($name + '.psm1')) -Force
+    Import-Module (Join-Path $modules ($name + '.psm1'))
 }
 """
     if not main.startswith(header):
@@ -36,7 +36,7 @@ foreach ($name in @('Archive','Log','Drives','Manifest','Historico','Apps','Back
     main = main[len(header):]
     old_worker = """$code = @'
 param($ModuleDir, $ModuleName, $Name, $Values)
-Import-Module (Join-Path $ModuleDir ($ModuleName + '.psm1')) -Force
+Import-Module (Join-Path $ModuleDir ($ModuleName + '.psm1'))
 & $Name @Values
 '@
     [void]$ps.AddScript($code).AddArgument($modules).AddArgument($ModuleName).AddArgument($FunctionName).AddArgument($Parameters)"""
@@ -97,7 +97,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
     startup.cb = sizeof(startup);
     if (!CreateProcessW(powershell, command, NULL, NULL, FALSE, CREATE_NO_WINDOW,
             NULL, NULL, &startup, &process)) {
-        MessageBoxW(NULL, L"Não foi possível iniciar o PowerShell do Windows.",
+        MessageBoxW(NULL, L"Could not start Windows PowerShell.",
             L"MnemoSync", MB_OK | MB_ICONERROR);
         return 1;
     }
@@ -106,7 +106,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     if (exit_code != 0 && exit_code != 2) {
-        MessageBoxW(NULL, L"O MnemoSync fechou com erro. Verifique o PowerShell do Windows.",
+        MessageBoxW(NULL, L"MnemoSync closed with an error. Check Windows PowerShell.",
             L"MnemoSync", MB_OK | MB_ICONERROR);
     }
     return (int)exit_code;
@@ -121,9 +121,9 @@ def main() -> None:
     bootstrap = (
         "try{Add-Type -AssemblyName System.IO.Compression;"
         "$b=[IO.File]::ReadAllBytes($env:MNEMOSYNC_LAUNCHER);"
-        "if([Text.Encoding]::ASCII.GetString($b,$b.Length-8,8) -ne 'MNEMO001'){throw 'Executável inválido.'};"
+        "if([Text.Encoding]::ASCII.GetString($b,$b.Length-8,8) -ne 'MNEMO001'){throw 'Invalid executable.'};"
         "$n=[BitConverter]::ToInt32($b,$b.Length-12);"
-        "if($n -lt 1 -or $n -gt $b.Length-12){throw 'Executável inválido.'};"
+        "if($n -lt 1 -or $n -gt $b.Length-12){throw 'Invalid executable.'};"
         "$m=[IO.MemoryStream]::new($b,$b.Length-12-$n,$n);"
         "$z=[IO.Compression.GZipStream]::new($m,[IO.Compression.CompressionMode]::Decompress);"
         "$r=[IO.StreamReader]::new($z,[Text.Encoding]::UTF8);"
@@ -132,7 +132,7 @@ def main() -> None:
         "[Windows.Forms.MessageBox]::Show($_.Exception.ToString(),'MnemoSync','OK','Error')|Out-Null;exit 2}"
     )
     if len(bootstrap) + 200 > 32767:
-        raise RuntimeError('O comando de inicialização passou do limite do Windows.')
+        raise RuntimeError('The startup command exceeds the Windows limit.')
     with tempfile.TemporaryDirectory(prefix='MnemoSyncBuild_') as directory:
         source = Path(directory) / 'MnemoSyncLauncher.c'
         resource = Path(directory) / 'MnemoSync.rc'

@@ -1,6 +1,6 @@
 ﻿function Save-MnemoManifest {
     param([string]$BackupPath, [object[]]$Items, [long]$TotalBytes, [long]$FileCount)
-    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    $os = if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue } else { $null }
     $manifest = [ordered]@{
         formato = 'MnemoSync'
         versaoFormato = 1
@@ -28,12 +28,12 @@ function Read-MnemoManifest {
 
 function Assert-MnemoManifest {
     param([object]$Manifest)
-    if ($Manifest.formato -ne 'MnemoSync' -or [int]$Manifest.versaoFormato -ne 1) { throw 'Formato de backup não reconhecido.' }
+    if ($Manifest.formato -ne 'MnemoSync' -or [int]$Manifest.versaoFormato -ne 1) { throw 'Unrecognized backup format.' }
     foreach ($item in @($Manifest.itens)) {
         $relative = [string]$item.relativo
         $parts = @($relative -split '[\\/]')
         if ($relative -notmatch '^dados[\\/]' -or [IO.Path]::IsPathRooted($relative) -or $parts -contains '..') {
-            throw 'O manifest contém um caminho inválido.'
+            throw 'The manifest contains an invalid path.'
         }
     }
 }

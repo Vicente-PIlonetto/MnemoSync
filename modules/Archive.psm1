@@ -1,4 +1,4 @@
-﻿Import-Module (Join-Path $PSScriptRoot 'Manifest.psm1') -Force
+﻿Import-Module (Join-Path $PSScriptRoot 'Manifest.psm1')
 
 function Initialize-MnemoArchive {
     Add-Type -AssemblyName System.IO.Compression
@@ -8,7 +8,7 @@ function Initialize-MnemoArchive {
 function Save-MnemoArchive {
     param([string]$Source, [string]$ArchivePath)
     Initialize-MnemoArchive
-    if (Test-Path -LiteralPath $ArchivePath) { throw 'Já existe um backup com esse nome.' }
+    if (Test-Path -LiteralPath $ArchivePath) { throw 'A backup with this name already exists.' }
     [IO.Compression.ZipFile]::CreateFromDirectory($Source, $ArchivePath, [IO.Compression.CompressionLevel]::Optimal, $false)
 }
 
@@ -16,12 +16,12 @@ function Expand-MnemoArchive {
     param([string]$ArchivePath, [string]$Destination)
     Initialize-MnemoArchive
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    $prefix = [IO.Path]::GetFullPath($Destination).TrimEnd('\') + '\'
+    $prefix = [IO.Path]::GetFullPath($Destination).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     $zip = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
     try {
         foreach ($entry in $zip.Entries) {
             $full = [IO.Path]::GetFullPath((Join-Path $Destination $entry.FullName))
-            if (-not $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'O backup contém um caminho inválido.' }
+            if (-not $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'The backup contains an invalid path.' }
         }
     } finally { $zip.Dispose() }
     [IO.Compression.ZipFile]::ExtractToDirectory($ArchivePath, $Destination)
@@ -41,7 +41,7 @@ function Read-MnemoArchiveEntry {
     $zip = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
     try {
         $entry = $zip.GetEntry($EntryPath.Replace('\', '/'))
-        if (-not $entry) { throw ('Arquivo ausente no backup: ' + $EntryPath) }
+        if (-not $entry) { throw ('File missing from backup: ' + $EntryPath) }
         $reader = [IO.StreamReader]::new($entry.Open(), [Text.Encoding]::UTF8, $true)
         try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
     } finally { $zip.Dispose() }
@@ -53,7 +53,7 @@ function Add-MnemoArchiveFile {
     $zip = [IO.Compression.ZipFile]::Open($ArchivePath, [IO.Compression.ZipArchiveMode]::Update)
     try {
         $name = $EntryPath.Replace('\', '/')
-        if ($zip.GetEntry($name)) { throw ('Arquivo já existe no backup: ' + $name) }
+        if ($zip.GetEntry($name)) { throw ('File already exists in backup: ' + $name) }
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $FilePath, $name, [IO.Compression.CompressionLevel]::Optimal)
     } finally { $zip.Dispose() }
 }

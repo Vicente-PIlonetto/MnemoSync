@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -eu
+source_dir=${1#\"}
+source_dir=${source_dir%\"}
+target_dir=${2#\"}
+target_dir=${target_dir%\"}
+shift 2
+skip=0
+for argument in "$@"; do
+    if [[ "$argument" == /XC ]]; then skip=1; fi
+done
+mkdir -p "$target_dir"
+while IFS= read -r -d '' file; do
+    relative=${file#"$source_dir"/}
+    destination="$target_dir/$relative"
+    mkdir -p "$(dirname "$destination")"
+    if [[ "$skip" == 1 && -e "$destination" ]]; then continue; fi
+    cp -p "$file" "$destination"
+done < <(find "$source_dir" -type f -print0)
+exit 1

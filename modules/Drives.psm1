@@ -1,6 +1,6 @@
-﻿Import-Module (Join-Path $PSScriptRoot 'Manifest.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'Archive.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'Historico.psm1') -Force
+﻿Import-Module (Join-Path $PSScriptRoot 'Manifest.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Archive.psm1')
+Import-Module (Join-Path $PSScriptRoot 'Historico.psm1')
 
 function Get-MnemoDrives {
     param([switch]$IncludeAll)
@@ -19,7 +19,7 @@ function Get-MnemoDrives {
                 Label = $label
                 FreeBytes = $free
                 DriveType = [int]$disk.DriveType
-                Display = ('{0}  {1}  ({2:N1} GB livres)' -f $letter, $label, ($free / 1GB))
+                Display = ('{0}  {1}  ({2:N1} GB free)' -f $letter, $label, ($free / 1GB))
             }
         } catch { continue }
     }

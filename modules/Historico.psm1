@@ -2,7 +2,7 @@
     param([string]$Root)
     $path = Join-Path $Root 'historico.json'
     if (-not (Test-Path -LiteralPath $path)) { return @() }
-    try { return @(Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { throw 'O histórico do HD não pôde ser lido.' }
+    try { return @(Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { throw 'Could not read drive history.' }
 }
 
 function Add-MnemoHistory {
@@ -21,7 +21,10 @@ function Add-MnemoHistory {
     $path = Join-Path $Root 'historico.json'
     $tmp = Join-Path $Root ('historico_{0}.tmp' -f [guid]::NewGuid().ToString('N'))
     ConvertTo-Json -InputObject @($entries) -Depth 8 | Set-Content -LiteralPath $tmp -Encoding UTF8
-    if (Test-Path -LiteralPath $path) { [IO.File]::Replace($tmp, $path, $null) }
+    if (Test-Path -LiteralPath $path) {
+        if ($env:OS -eq 'Windows_NT') { [IO.File]::Replace($tmp, $path, $null) }
+        else { Move-Item -LiteralPath $tmp -Destination $path -Force }
+    }
     else { Move-Item -LiteralPath $tmp -Destination $path }
 }
 
