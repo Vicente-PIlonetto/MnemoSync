@@ -229,7 +229,7 @@ function Show-MnemoHome {
         $date = $latest.Date.ToString('dd/MM/yyyy')
         $script:form.Controls.Add((New-MnemoLabel -Text ('Backup encontrado em {0} ({1}, {2})' -f $drive, $latest.Manifest.pc, $date) -X 24 -Y 470 -Width 830))
     }
-    $script:form.Controls.Add((New-MnemoLabel -Text 'Versão 1.0' -X 24 -Y 562 -Width 300))
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Versão 1.0.1' -X 24 -Y 562 -Width 300))
 }
 
 function Update-MnemoBackupTotal {
@@ -285,7 +285,7 @@ function Show-MnemoBackup {
         if ($dialog.ShowDialog() -eq 'OK') { $script:backupPath.Text = $dialog.FileName }
     })
     $script:form.Controls.Add($browse)
-    $script:form.Controls.Add((New-MnemoLabel -Text 'Escolha um arquivo .zip em um HD externo. Nada será salvo no disco C:.' -X 24 -Y 142 -Width 830 -Size 9))
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Escolha um arquivo .zip em outra unidade. O disco C: não pode ser usado.' -X 24 -Y 142 -Width 830 -Size 9))
     $script:form.Controls.Add((New-MnemoLabel -Text ('2. O que salvar ({0} itens; role a lista para ver todos)' -f ($script:backupItems.Count + 2)) -X 24 -Y 171 -Width 830 -Bold $true))
     $checks = New-Object System.Windows.Forms.CheckedListBox
     $checks.CheckOnClick = $true
@@ -328,15 +328,17 @@ function Show-MnemoBackup {
     $start = New-MnemoButton -Text 'Começar backup' -X 674 -Y 550 -Width 180
     $start.Add_Click({ Invoke-MnemoUi { Start-MnemoBackupFromForm } })
     $script:form.Controls.Add($start)
-    if ($script:backupDrives.Count -eq 0) { [System.Windows.Forms.MessageBox]::Show('Nenhum HD externo foi encontrado.', 'MnemoSync') | Out-Null }
+    if ($script:backupDrives.Count -eq 0) { [System.Windows.Forms.MessageBox]::Show('Nenhuma unidade além de C: foi encontrada.', 'MnemoSync') | Out-Null }
 }
 
 function Start-MnemoBackupFromForm {
     try { $archivePath = [IO.Path]::GetFullPath($script:backupPath.Text) }
     catch { [System.Windows.Forms.MessageBox]::Show('Escolha o caminho do arquivo .zip.', 'MnemoSync') | Out-Null; return }
     if (-not ([IO.Path]::GetExtension($archivePath)).Equals('.zip', [StringComparison]::OrdinalIgnoreCase)) { [System.Windows.Forms.MessageBox]::Show('O arquivo precisa terminar em .zip.', 'MnemoSync') | Out-Null; return }
-    $drive = $script:backupDrives | Where-Object { [IO.Path]::GetPathRoot($archivePath) -eq $_.Root } | Select-Object -First 1
-    if (-not $drive) { [System.Windows.Forms.MessageBox]::Show('Escolha um HD externo. O disco C: não pode ser usado.', 'MnemoSync') | Out-Null; return }
+    $script:backupDrives = @(Get-MnemoDrives)
+    $selectedRoot = [IO.Path]::GetPathRoot($archivePath)
+    $drive = $script:backupDrives | Where-Object { $selectedRoot -eq $_.Root } | Select-Object -First 1
+    if (-not $drive) { [System.Windows.Forms.MessageBox]::Show(('A unidade {0} não está disponível para backup. Escolha outra unidade além de C:.' -f $selectedRoot), 'MnemoSync') | Out-Null; return }
     $expected = Join-Path $drive.Root 'MnemoSync'
     if (-not ([IO.Path]::GetDirectoryName($archivePath)).Equals($expected, [StringComparison]::OrdinalIgnoreCase)) {
         [System.Windows.Forms.MessageBox]::Show(('Salve o arquivo dentro de ' + $expected + '.'), 'MnemoSync') | Out-Null
@@ -357,7 +359,7 @@ function Start-MnemoBackupFromForm {
     $required = [long][math]::Ceiling($bytes * 2.1)
     if ($drive.FreeBytes -lt $required) {
         $missing = ($required - $drive.FreeBytes) / 1GB
-        [System.Windows.Forms.MessageBox]::Show(('Espaço insuficiente no HD. Faltam {0:N2} GB.' -f $missing), 'MnemoSync') | Out-Null
+        [System.Windows.Forms.MessageBox]::Show(('Espaço insuficiente em {0}. Faltam {1:N2} GB.' -f $drive.Letter, $missing), 'MnemoSync') | Out-Null
         return
     }
     $open = @(Get-Process -Name chrome,msedge,firefox,OUTLOOK -ErrorAction SilentlyContinue)

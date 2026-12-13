@@ -4,36 +4,23 @@ Import-Module (Join-Path $PSScriptRoot 'Archive.psm1') -Force
 function Get-MnemoDrives {
     param([switch]$IncludeAll)
     $result = @()
-    foreach ($disk in @(Get-CimInstance Win32_LogicalDisk -ErrorAction SilentlyContinue)) {
-        if (-not $disk.DeviceID -or ($disk.DeviceID -eq 'C:' -and -not $IncludeAll)) { continue }
-        if (-not $IncludeAll) {
-            if ($disk.DriveType -notin @(2, 3)) { continue }
-            if ($disk.DriveType -eq 3) {
-                $external = $false
-                try {
-                    $driveLetter = $disk.DeviceID.TrimEnd(':')
-                    $storageDisk = Get-Partition -DriveLetter $driveLetter -ErrorAction SilentlyContinue | Get-Disk -ErrorAction SilentlyContinue
-                    if ($storageDisk.BusType -in @('USB', 'SD', 'FireWire')) { $external = $true }
-                    foreach ($partition in @(Get-CimAssociatedInstance -InputObject $disk -Association Win32_LogicalDiskToPartition -ErrorAction Stop)) {
-                        foreach ($physical in @(Get-CimAssociatedInstance -InputObject $partition -Association Win32_DiskDriveToDiskPartition -ErrorAction Stop)) {
-                            if ($physical.InterfaceType -eq 'USB' -or $physical.PNPDeviceID -like 'USBSTOR*') { $external = $true }
-                        }
-                    }
-                } catch {}
-                if (-not $external) { continue }
+    foreach ($disk in [IO.DriveInfo]::GetDrives()) {
+        if ($disk.DriveType -notin @([IO.DriveType]::Fixed, [IO.DriveType]::Removable)) { continue }
+        if (-not $IncludeAll -and $disk.Name -eq 'C:\') { continue }
+        try {
+            if (-not $disk.IsReady) { continue }
+            $letter = $disk.Name.TrimEnd('\')
+            $label = [string]$disk.VolumeLabel
+            $free = [long]$disk.AvailableFreeSpace
+            $result += [pscustomobject]@{
+                Root = $disk.Name
+                Letter = $letter
+                Label = $label
+                FreeBytes = $free
+                DriveType = [int]$disk.DriveType
+                Display = ('{0}  {1}  ({2:N1} GB livres)' -f $letter, $label, ($free / 1GB))
             }
-        }
-        if ($disk.DriveType -eq 5 -or $disk.DriveType -eq 4) { continue }
-        $root = $disk.DeviceID + '\'
-        if (-not (Test-Path -LiteralPath $root)) { continue }
-        $result += [pscustomobject]@{
-            Root = $root
-            Letter = $disk.DeviceID
-            Label = [string]$disk.VolumeName
-            FreeBytes = [long]$disk.FreeSpace
-            DriveType = [int]$disk.DriveType
-            Display = ('{0}  {1}  ({2:N1} GB livres)' -f $disk.DeviceID, $disk.VolumeName, ($disk.FreeSpace / 1GB))
-        }
+        } catch { continue }
     }
     return $result
 }

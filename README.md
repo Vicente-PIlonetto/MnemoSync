@@ -2,13 +2,13 @@
 
 Formatting a PC can erase the details people need to put it back together. MnemoSync keeps a record of the files, their original locations, installed programs, and each backup and restore operation on the backup drive. The user chooses what to save or restore; the program remembers the rest.
 
-MnemoSync runs on Windows 10 and 11 with Windows PowerShell 5.1, WinForms, robocopy, and the Windows Package Manager (`winget`). It copies selected folders into one ZIP file on an external drive, exports installed program lists, and restores data to the current user's folders. Programs listed by winget can be installed from the internet one at a time. A manual follow-up report is kept with the backup.
+MnemoSync runs on Windows 10 and 11 with Windows PowerShell 5.1, WinForms, robocopy, and the Windows Package Manager (`winget`). It copies selected folders into one ZIP file on a drive other than C:, exports installed program lists, and restores data to the current user's folders. Programs listed by winget can be installed from the internet one at a time. A manual follow-up report is kept with the backup.
 
 ## Run
 
 1. Run `MnemoSync.exe`. It contains the application and does not extract files. `Iniciar.bat` starts the script version from the project folder.
 2. Approve the Windows administrator prompt.
-3. Connect an external drive and choose **Fazer backup**, **Restaurar**, or **Histórico**. On the backup screen, choose the ZIP file path and select the data to include. The file must be inside `X:\MnemoSync\` on the external drive.
+3. Connect a backup drive and choose **Fazer backup**, **Restaurar**, or **Histórico**. On the backup screen, choose the ZIP file path and select the data to include. The file must be inside `X:\MnemoSync\` on a local or removable drive other than C:.
 
 The app looks for existing backups when it opens. During restore, it selects the newest valid backup and marks programs already installed on the current PC. If winget is missing, MnemoSync offers to open the Microsoft Store page for App Installer. Internet access is needed to reinstall programs. The EXE uses Windows PowerShell 5.1 included with Windows 10 and 11.
 
