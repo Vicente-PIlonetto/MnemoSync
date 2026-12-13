@@ -26,12 +26,14 @@ function Get-MnemoDrives {
 }
 
 function Find-MnemoBackups {
-    param([string[]]$Roots)
+    param([string[]]$Roots, [hashtable]$State)
     $found = @()
     foreach ($root in $Roots) {
+        if ($State -and $State.Cancel) { break }
         $base = Join-Path $root 'MnemoSync'
         if (-not (Test-Path -LiteralPath $base -PathType Container)) { continue }
         foreach ($dir in @(Get-ChildItem -LiteralPath $base -Directory -Filter 'BACKUP_*' -ErrorAction SilentlyContinue)) {
+            if ($State -and $State.Cancel) { break }
             $path = Join-Path $dir.FullName 'manifest.json'
             if (-not (Test-Path -LiteralPath $path)) { continue }
             try {
@@ -40,6 +42,7 @@ function Find-MnemoBackups {
             } catch { continue }
         }
         foreach ($file in @(Get-ChildItem -LiteralPath $base -File -Filter 'BACKUP_*.zip' -ErrorAction SilentlyContinue)) {
+            if ($State -and $State.Cancel) { break }
             try {
                 $manifest = Read-MnemoArchiveManifest -ArchivePath $file.FullName
                 $found += [pscustomobject]@{ Root=$base; Path=$file.FullName; Manifest=$manifest; Date=[datetime]$manifest.data }
@@ -49,4 +52,13 @@ function Find-MnemoBackups {
     return @($found | Sort-Object Date -Descending)
 }
 
-Export-ModuleMember -Function Get-MnemoDrives, Find-MnemoBackups
+function Invoke-MnemoFindBackups {
+    param([hashtable]$State)
+    try {
+        $roots = @(Get-MnemoDrives -IncludeAll | ForEach-Object { $_.Root })
+        $State.Result = [pscustomobject]@{ Backups = @(Find-MnemoBackups -Roots $roots -State $State) }
+    } catch { $State.Error = $_.Exception.Message }
+    finally { $State.Done = $true }
+}
+
+Export-ModuleMember -Function Get-MnemoDrives, Find-MnemoBackups, Invoke-MnemoFindBackups

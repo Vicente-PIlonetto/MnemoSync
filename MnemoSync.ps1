@@ -162,7 +162,9 @@ $script:timer.Interval = 250
 $script:timer.Add_Tick({
     if (-not $script:job) { return }
     $state = $script:job.State
-    if ($script:progressText) { $script:progressText.Text = [string]$state.Current }
+    if ($script:progressText) {
+        $script:progressText.Text = if ($state.Cancel) { 'Cancelando...' } else { [string]$state.Current }
+    }
     if ($script:progressBar) { $script:progressBar.Value = [math]::Min(100, [math]::Max(0, [int]$state.Percent)) }
     if ($script:appList -and $state.AppStatuses) {
         for ($i=0; $i -lt $script:appList.Items.Count; $i++) {
@@ -206,6 +208,27 @@ function Show-MnemoProgress {
     $script:form.Controls.Add($cancel)
 }
 
+function Show-MnemoLoading {
+    param([string]$Title, [string]$Message, [hashtable]$State)
+    New-MnemoPage -Title $Title
+    foreach ($control in @($script:form.Controls)) {
+        if ($control -is [System.Windows.Forms.Button] -and $control.Text -eq 'Voltar') { $script:form.Controls.Remove($control) }
+    }
+    $script:progressBar = $null
+    $script:appList = $null
+    $script:progressText = New-MnemoLabel -Text $Message -X 24 -Y 150 -Width 830 -Height 36 -Size 11
+    $script:form.Controls.Add($script:progressText)
+    $bar = New-Object System.Windows.Forms.ProgressBar
+    $bar.Location = New-Object System.Drawing.Point(24, 200)
+    $bar.Size = New-Object System.Drawing.Size(830, 24)
+    $bar.Style = [System.Windows.Forms.ProgressBarStyle]::Marquee
+    $bar.MarqueeAnimationSpeed = 35
+    $script:form.Controls.Add($bar)
+    $cancel = New-MnemoButton -Text 'Cancelar' -X 674 -Y 550 -Width 180
+    $cancel.Add_Click({ $State.Cancel = $true; $cancel.Enabled = $false; $script:progressText.Text = 'Cancelando busca...' }.GetNewClosure())
+    $script:form.Controls.Add($cancel)
+}
+
 function Show-MnemoHome {
     $script:progressText = $null
     $script:progressBar = $null
@@ -222,14 +245,31 @@ function Show-MnemoHome {
     $script:form.Controls.Add((New-MnemoLabel -Text 'Escolha o que salvar e onde guardar o arquivo.' -X 205 -Y 211 -Width 490 -Size 9))
     $script:form.Controls.Add((New-MnemoLabel -Text 'Recupere arquivos e programas de um backup.' -X 205 -Y 296 -Width 490 -Size 9))
     $script:form.Controls.Add((New-MnemoLabel -Text 'Veja o que foi feito e abra os registros.' -X 205 -Y 381 -Width 490 -Size 9))
-    $script:knownBackups = @(Find-MnemoBackups -Roots @((Get-MnemoDrives -IncludeAll | ForEach-Object { $_.Root })))
-    if ($script:knownBackups.Count -gt 0) {
+    $script:homeButtons = @($backup, $restore, $history)
+    foreach ($button in $script:homeButtons) { $button.Enabled = $false }
+    $script:homeStatus = New-MnemoLabel -Text 'Procurando backups...' -X 24 -Y 470 -Width 830
+    $script:form.Controls.Add($script:homeStatus)
+    $script:homeBar = New-Object System.Windows.Forms.ProgressBar
+    $script:homeBar.Location = New-Object System.Drawing.Point(24, 505)
+    $script:homeBar.Size = New-Object System.Drawing.Size(830, 12)
+    $script:homeBar.Style = [System.Windows.Forms.ProgressBarStyle]::Marquee
+    $script:homeBar.MarqueeAnimationSpeed = 35
+    $script:form.Controls.Add($script:homeBar)
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Versão 1.0.2' -X 24 -Y 562 -Width 300))
+    $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Current='Procurando backups...'; Error=''; Result=$null })
+    $done = {
+        param($finished)
+        $script:homeBar.Visible = $false
+        foreach ($button in $script:homeButtons) { $button.Enabled = $true }
+        if ($finished.Error) { $script:homeStatus.Text = 'Não foi possível procurar backups.'; return }
+        $script:knownBackups = @($finished.Result.Backups)
+        if ($script:knownBackups.Count -eq 0) { $script:homeStatus.Text = 'Nenhum backup encontrado.'; return }
         $latest = $script:knownBackups[0]
         $drive = [IO.Path]::GetPathRoot($latest.Path).TrimEnd('\')
         $date = $latest.Date.ToString('dd/MM/yyyy')
-        $script:form.Controls.Add((New-MnemoLabel -Text ('Backup encontrado em {0} ({1}, {2})' -f $drive, $latest.Manifest.pc, $date) -X 24 -Y 470 -Width 830))
+        $script:homeStatus.Text = 'Backup encontrado em {0} ({1}, {2})' -f $drive, $latest.Manifest.pc, $date
     }
-    $script:form.Controls.Add((New-MnemoLabel -Text 'Versão 1.0.1' -X 24 -Y 562 -Width 300))
+    Start-MnemoWorker -ModuleName 'Drives' -FunctionName 'Invoke-MnemoFindBackups' -Parameters @{ State=$state } -State $state -OnDone $done
 }
 
 function Update-MnemoBackupTotal {
@@ -251,13 +291,23 @@ function Format-MnemoSize {
 }
 
 function Show-MnemoBackup {
-    New-MnemoPage -Title 'Fazer backup'
-    $script:backupDrives = @(Get-MnemoDrives)
-    try { $script:backupItems = @(Get-MnemoDefaultItems) }
-    catch {
-        [System.Windows.Forms.MessageBox]::Show(('Não foi possível listar as pastas padrão.' + "`r`n`r`n" + $_.Exception.ToString()), 'MnemoSync', 'OK', 'Error') | Out-Null
-        return
+    if ($script:job) { return }
+    $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Current='Procurando pastas e calculando tamanhos...'; Error=''; Result=$null })
+    Show-MnemoLoading -Title 'Fazer backup' -Message 'Procurando pastas e calculando tamanhos...' -State $state
+    $done = {
+        param($finished)
+        if ($finished.Cancel) { Show-MnemoHome; return }
+        if ($finished.Error) { Show-MnemoText -Title 'Não foi possível listar as pastas' -Text $finished.Error; return }
+        $script:backupItems = @($finished.Result.Items)
+        $script:backupDrives = @(Get-MnemoDrives)
+        Show-MnemoBackupItems
     }
+    Start-MnemoWorker -ModuleName 'Backup' -FunctionName 'Invoke-MnemoDiscoverItems' -Parameters @{ State=$state } -State $state -OnDone $done
+}
+
+function Show-MnemoBackupItems {
+    New-MnemoPage -Title 'Fazer backup'
+    $script:progressText = $null
     $script:form.Controls.Add((New-MnemoLabel -Text '1. Onde salvar' -X 24 -Y 72 -Width 800 -Bold $true))
     $path = New-Object System.Windows.Forms.TextBox
     $path.Location = New-Object System.Drawing.Point(24, 105)
@@ -386,8 +436,22 @@ function Start-MnemoBackupFromForm {
 }
 
 function Show-MnemoRestore {
+    if ($script:job) { return }
+    $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Current='Procurando backups...'; Error=''; Result=$null })
+    Show-MnemoLoading -Title 'Restaurar' -Message 'Procurando backups...' -State $state
+    $done = {
+        param($finished)
+        if ($finished.Cancel) { Show-MnemoHome; return }
+        if ($finished.Error) { Show-MnemoText -Title 'Não foi possível procurar backups' -Text $finished.Error; return }
+        $script:knownBackups = @($finished.Result.Backups)
+        Show-MnemoRestoreItems
+    }
+    Start-MnemoWorker -ModuleName 'Drives' -FunctionName 'Invoke-MnemoFindBackups' -Parameters @{ State=$state } -State $state -OnDone $done
+}
+
+function Show-MnemoRestoreItems {
     New-MnemoPage -Title 'Restaurar'
-    $script:knownBackups = @(Find-MnemoBackups -Roots @((Get-MnemoDrives -IncludeAll | ForEach-Object { $_.Root })))
+    $script:progressText = $null
     $script:form.Controls.Add((New-MnemoLabel -Text 'Backup encontrado' -X 24 -Y 66))
     $script:restoreCombo = New-Object System.Windows.Forms.ComboBox
     $script:restoreCombo.DropDownStyle = 'DropDownList'
