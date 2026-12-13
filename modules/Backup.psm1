@@ -124,6 +124,13 @@ function Invoke-MnemoDiscoverItems {
     finally { $State.Done = $true }
 }
 
+function Invoke-MnemoMeasureCustom {
+    param([string]$Id, [string]$Name, [string]$Path, [string]$Relative, [hashtable]$State)
+    try { $State.Result = [pscustomobject]@{ Item = (New-MnemoItem -Id $Id -Name $Name -Path $Path -Relative $Relative -State $State) } }
+    catch { $State.Error = $_.Exception.Message }
+    finally { $State.Done = $true }
+}
+
 function Invoke-MnemoRobocopy {
     param([string]$Source, [string]$Destination, [string]$LogPath, [hashtable]$State, [string[]]$Extra = @())
     if (-not (Test-Path -LiteralPath $Source -PathType Container)) { return 8 }
@@ -218,4 +225,4 @@ function Invoke-MnemoBackup {
     } finally { $State.Percent = 100; $State.Done = $true }
 }
 
-Export-ModuleMember -Function Get-MnemoFolder, Measure-MnemoItem, New-MnemoItem, Get-MnemoDefaultItems, Invoke-MnemoDiscoverItems, Invoke-MnemoRobocopy, Invoke-MnemoBackup
+Export-ModuleMember -Function Get-MnemoFolder, Measure-MnemoItem, New-MnemoItem, Get-MnemoDefaultItems, Invoke-MnemoDiscoverItems, Invoke-MnemoMeasureCustom, Invoke-MnemoRobocopy, Invoke-MnemoBackup

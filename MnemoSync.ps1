@@ -97,6 +97,11 @@ function Invoke-MnemoUi {
 
 function New-MnemoPage {
     param([string]$Title)
+    if ($script:driveCheckTimer) {
+        $script:driveCheckTimer.Stop()
+        $script:driveCheckTimer.Dispose()
+        $script:driveCheckTimer = $null
+    }
     $script:form.Controls.Clear()
     $header = New-Object System.Windows.Forms.Panel
     $header.Location = New-Object System.Drawing.Point(0, 0)
@@ -255,7 +260,7 @@ function Show-MnemoHome {
     $script:homeBar.Style = [System.Windows.Forms.ProgressBarStyle]::Marquee
     $script:homeBar.MarqueeAnimationSpeed = 35
     $script:form.Controls.Add($script:homeBar)
-    $script:form.Controls.Add((New-MnemoLabel -Text 'Versão 1.0.2' -X 24 -Y 562 -Width 300))
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Versão 1.0.3' -X 24 -Y 562 -Width 300))
     $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Current='Procurando backups...'; Error=''; Result=$null })
     $done = {
         param($finished)
@@ -313,10 +318,6 @@ function Show-MnemoBackupItems {
     $path.Location = New-Object System.Drawing.Point(24, 105)
     $path.Size = New-Object System.Drawing.Size(650, 30)
     $path.Font = New-Object System.Drawing.Font('Segoe UI', 10)
-    if ($script:backupDrives.Count -eq 1) {
-        $name = 'BACKUP_{0}_{1}.zip' -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy-MM-dd_HHmm')
-        $path.Text = Join-Path (Join-Path $script:backupDrives[0].Root 'MnemoSync') $name
-    }
     $script:backupPath = $path
     $script:form.Controls.Add($path)
     $browse = New-MnemoButton -Text 'Escolher...' -X 686 -Y 101 -Width 168
@@ -325,17 +326,18 @@ function Show-MnemoBackupItems {
         $dialog.Title = 'Escolha o arquivo do backup'
         $dialog.Filter = 'Backup do MnemoSync (*.zip)|*.zip'
         $dialog.DefaultExt = 'zip'
+        $dialog.FileName = 'BACKUP_{0}_{1}.zip' -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy-MM-dd_HHmm')
+        if ($script:backupDrives.Count -eq 1) { $dialog.InitialDirectory = $script:backupDrives[0].Root }
         if ($script:backupPath.Text) {
             $parent = [IO.Path]::GetDirectoryName($script:backupPath.Text)
-            $allowed = @($script:backupDrives | Where-Object { $parent -eq (Join-Path $_.Root 'MnemoSync') }).Count -gt 0
-            if ($allowed -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-            $dialog.InitialDirectory = $parent
+            if (Test-Path -LiteralPath $parent -PathType Container) { $dialog.InitialDirectory = $parent }
             $dialog.FileName = [IO.Path]::GetFileName($script:backupPath.Text)
         }
         if ($dialog.ShowDialog() -eq 'OK') { $script:backupPath.Text = $dialog.FileName }
     })
+    $script:backupBrowse = $browse
     $script:form.Controls.Add($browse)
-    $script:form.Controls.Add((New-MnemoLabel -Text 'Escolha um arquivo .zip em outra unidade. O disco C: não pode ser usado.' -X 24 -Y 142 -Width 830 -Size 9))
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Escolha a pasta e o nome do arquivo .zip em outra unidade além de C:.' -X 24 -Y 142 -Width 830 -Size 9))
     $script:form.Controls.Add((New-MnemoLabel -Text ('2. O que salvar ({0} itens; role a lista para ver todos)' -f ($script:backupItems.Count + 2)) -X 24 -Y 171 -Width 830 -Bold $true))
     $checks = New-Object System.Windows.Forms.CheckedListBox
     $checks.CheckOnClick = $true
@@ -364,21 +366,115 @@ function Show-MnemoBackupItems {
             [System.Windows.Forms.MessageBox]::Show('Essa pasta fica dentro de um backup do MnemoSync.', 'MnemoSync') | Out-Null
             return
         }
-        $id = 'Custom:' + [guid]::NewGuid().ToString('N')
-        $relative = 'dados\Adicionais\' + $id.Replace(':','_')
-        $item = New-MnemoItem -Id $id -Name ([IO.Path]::GetFileName($path.TrimEnd('\'))) -Path $path -Relative $relative
+        Invoke-MnemoUi { Start-MnemoAddFolder -Path $path }
+    })
+    $script:backupAdd = $add
+    $script:form.Controls.Add($add)
+    $script:driveStatus = New-MnemoLabel -Text 'Escolha o arquivo .zip.' -X 220 -Y 485 -Width 440 -Height 28 -Size 9
+    $script:form.Controls.Add($script:driveStatus)
+    $script:driveBar = New-Object System.Windows.Forms.ProgressBar
+    $script:driveBar.Location = New-Object System.Drawing.Point(220, 517)
+    $script:driveBar.Size = New-Object System.Drawing.Size(440, 12)
+    $script:driveBar.Style = [System.Windows.Forms.ProgressBarStyle]::Marquee
+    $script:driveBar.MarqueeAnimationSpeed = 35
+    $script:driveBar.Visible = $false
+    $script:form.Controls.Add($script:driveBar)
+    $start = New-MnemoButton -Text 'Começar backup' -X 674 -Y 550 -Width 180
+    $start.Enabled = [bool]$script:backupPath.Text
+    $start.Add_Click({ Invoke-MnemoUi { Start-MnemoBackupFromForm } })
+    $script:backupStart = $start
+    $script:form.Controls.Add($start)
+    $script:driveCheckTimer = New-Object System.Windows.Forms.Timer
+    $script:driveCheckTimer.Interval = 350
+    $script:driveCheckTimer.Add_Tick({
+        $script:driveCheckTimer.Stop()
+        Invoke-MnemoUi { Start-MnemoCheckDrive }
+    })
+    $script:backupPath.Add_TextChanged({
+        $script:backupStart.Enabled = $false
+        $script:backupAdd.Enabled = $false
+        $script:backupBrowse.Enabled = $false
+        $script:driveStatus.Text = 'Verificando unidade...'
+        $script:driveBar.Visible = $true
+        $script:driveCheckTimer.Stop()
+        $script:driveCheckTimer.Start()
+    })
+    if ($script:backupDrives.Count -eq 0) { [System.Windows.Forms.MessageBox]::Show('Nenhuma unidade além de C: foi encontrada.', 'MnemoSync') | Out-Null }
+}
+
+function Start-MnemoCheckDrive {
+    if ($script:job) { return }
+    $script:backupPath.Enabled = $false
+    $script:backupBrowse.Enabled = $false
+    $script:backupAdd.Enabled = $false
+    $script:backupBack = @($script:form.Controls | Where-Object { $_ -is [System.Windows.Forms.Button] -and $_.Text -eq 'Voltar' })
+    foreach ($button in $script:backupBack) { $button.Enabled = $false }
+    $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Current='Verificando unidade...'; Error=''; Result=$null })
+    $done = {
+        param($finished)
+        $script:backupPath.Enabled = $true
+        $script:backupBrowse.Enabled = $true
+        $script:backupAdd.Enabled = $true
+        foreach ($button in $script:backupBack) { $button.Enabled = $true }
+        $script:driveBar.Visible = $false
+        if ($finished.Error) { $script:driveStatus.Text = 'Não foi possível verificar a unidade.'; return }
+        $script:backupDrives = @($finished.Result.Drives)
+        $root = $finished.Result.Root
+        $drive = $finished.Result.Drive
+        if (-not $root) { $script:driveStatus.Text = 'Escolha o caminho completo do arquivo .zip.'; return }
+        if (-not $drive) { $script:driveStatus.Text = ('{0} não está disponível para backup.' -f $root.TrimEnd('\')); return }
+        if ([IO.Path]::GetExtension($script:backupPath.Text) -ne '.zip') {
+            $script:driveStatus.Text = 'O arquivo precisa terminar em .zip.'
+            return
+        }
+        if (-not (Test-Path -LiteralPath ([IO.Path]::GetDirectoryName($script:backupPath.Text)) -PathType Container)) {
+            $script:driveStatus.Text = 'A pasta escolhida não foi encontrada.'
+            return
+        }
+        $script:driveStatus.Text = ('{0} selecionado. {1} livres.' -f $drive.Letter, (Format-MnemoSize -Bytes $drive.FreeBytes))
+        $script:backupStart.Enabled = $true
+    }
+    Start-MnemoWorker -ModuleName 'Drives' -FunctionName 'Invoke-MnemoCheckDrive' -Parameters @{ Path=$script:backupPath.Text; State=$state } -State $state -OnDone $done
+}
+
+function Start-MnemoAddFolder {
+    param([string]$Path)
+    if ($script:job) { return }
+    $script:statusBeforeFolder = $script:driveStatus.Text
+    $script:startBeforeFolder = $script:backupStart.Enabled
+    $script:driveStatus.Text = 'Calculando tamanho da pasta...'
+    $script:driveBar.Visible = $true
+    $script:backupPath.Enabled = $false
+    $script:backupBrowse.Enabled = $false
+    $script:backupAdd.Enabled = $false
+    $script:backupStart.Enabled = $false
+    $script:backupChecks.Enabled = $false
+    $script:backupBack = @($script:form.Controls | Where-Object { $_ -is [System.Windows.Forms.Button] -and $_.Text -eq 'Voltar' })
+    foreach ($button in $script:backupBack) { $button.Enabled = $false }
+    $id = 'Custom:' + [guid]::NewGuid().ToString('N')
+    $name = [IO.Path]::GetFileName($Path.TrimEnd('\'))
+    $relative = 'dados\Adicionais\' + $id.Replace(':','_')
+    $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Current='Calculando tamanho da pasta...'; Error=''; Result=$null })
+    $done = {
+        param($finished)
+        $script:backupPath.Enabled = $true
+        $script:backupBrowse.Enabled = $true
+        $script:backupAdd.Enabled = $true
+        $script:backupStart.Enabled = $script:startBeforeFolder
+        $script:backupChecks.Enabled = $true
+        foreach ($button in $script:backupBack) { $button.Enabled = $true }
+        $script:driveBar.Visible = $false
+        $script:driveStatus.Text = $script:statusBeforeFolder
+        if ($finished.Error) { [System.Windows.Forms.MessageBox]::Show(('Não foi possível calcular a pasta: ' + $finished.Error), 'MnemoSync') | Out-Null; return }
+        $item = $finished.Result.Item
         $script:backupItems += $item
         $script:backupChecks.Items.Insert($script:wifiIndex, ('{0} ({1})' -f $item.nome, (Format-MnemoSize -Bytes $item.tamanhoBytes)))
         $script:backupChecks.SetItemChecked($script:wifiIndex, $true)
         $script:wifiIndex++
         $script:appsIndex++
         Update-MnemoBackupTotal
-    })
-    $script:form.Controls.Add($add)
-    $start = New-MnemoButton -Text 'Começar backup' -X 674 -Y 550 -Width 180
-    $start.Add_Click({ Invoke-MnemoUi { Start-MnemoBackupFromForm } })
-    $script:form.Controls.Add($start)
-    if ($script:backupDrives.Count -eq 0) { [System.Windows.Forms.MessageBox]::Show('Nenhuma unidade além de C: foi encontrada.', 'MnemoSync') | Out-Null }
+    }
+    Start-MnemoWorker -ModuleName 'Backup' -FunctionName 'Invoke-MnemoMeasureCustom' -Parameters @{ Id=$id; Name=$name; Path=$Path; Relative=$relative; State=$state } -State $state -OnDone $done
 }
 
 function Start-MnemoBackupFromForm {
@@ -389,9 +485,9 @@ function Start-MnemoBackupFromForm {
     $selectedRoot = [IO.Path]::GetPathRoot($archivePath)
     $drive = $script:backupDrives | Where-Object { $selectedRoot -eq $_.Root } | Select-Object -First 1
     if (-not $drive) { [System.Windows.Forms.MessageBox]::Show(('A unidade {0} não está disponível para backup. Escolha outra unidade além de C:.' -f $selectedRoot), 'MnemoSync') | Out-Null; return }
-    $expected = Join-Path $drive.Root 'MnemoSync'
-    if (-not ([IO.Path]::GetDirectoryName($archivePath)).Equals($expected, [StringComparison]::OrdinalIgnoreCase)) {
-        [System.Windows.Forms.MessageBox]::Show(('Salve o arquivo dentro de ' + $expected + '.'), 'MnemoSync') | Out-Null
+    $archiveFolder = [IO.Path]::GetDirectoryName($archivePath)
+    if (-not (Test-Path -LiteralPath $archiveFolder -PathType Container)) {
+        [System.Windows.Forms.MessageBox]::Show('A pasta escolhida não foi encontrada.', 'MnemoSync') | Out-Null
         return
     }
     if (Test-Path -LiteralPath $archivePath) { [System.Windows.Forms.MessageBox]::Show('Já existe um backup com esse nome. Escolha outro arquivo.', 'MnemoSync') | Out-Null; return }
@@ -401,6 +497,10 @@ function Start-MnemoBackupFromForm {
     foreach ($item in $selected) {
         if ($base.StartsWith(($item.origem.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
             [System.Windows.Forms.MessageBox]::Show('Uma pasta escolhida contém a pasta de backup do HD. Retire essa pasta da lista.', 'MnemoSync') | Out-Null
+            return
+        }
+        if ($archiveFolder.Equals($item.origem.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -or $archiveFolder.StartsWith(($item.origem.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+            [System.Windows.Forms.MessageBox]::Show(('A pasta do arquivo .zip fica dentro de ' + $item.nome + '. Escolha outra pasta.'), 'MnemoSync') | Out-Null
             return
         }
     }

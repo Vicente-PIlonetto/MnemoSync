@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import base64
 import gzip
 import json
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -117,10 +117,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
 def main() -> None:
     modules = module_source()
     script = bundle_source(modules)
-    packed = base64.b64encode(gzip.compress(script.encode('utf-8'), compresslevel=9, mtime=0)).decode('ascii')
+    packed = gzip.compress(script.encode('utf-8'), compresslevel=9, mtime=0)
     bootstrap = (
         "try{Add-Type -AssemblyName System.IO.Compression;"
-        "$m=[IO.MemoryStream]::new([Convert]::FromBase64String('" + packed + "'));"
+        "$b=[IO.File]::ReadAllBytes($env:MNEMOSYNC_LAUNCHER);"
+        "if([Text.Encoding]::ASCII.GetString($b,$b.Length-8,8) -ne 'MNEMO001'){throw 'Executável inválido.'};"
+        "$n=[BitConverter]::ToInt32($b,$b.Length-12);"
+        "if($n -lt 1 -or $n -gt $b.Length-12){throw 'Executável inválido.'};"
+        "$m=[IO.MemoryStream]::new($b,$b.Length-12-$n,$n);"
         "$z=[IO.Compression.GZipStream]::new($m,[IO.Compression.CompressionMode]::Decompress);"
         "$r=[IO.StreamReader]::new($z,[Text.Encoding]::UTF8);"
         "& ([scriptblock]::Create($r.ReadToEnd()))}"
@@ -143,6 +147,10 @@ def main() -> None:
             'x86_64-w64-mingw32-gcc', '-municode', '-mwindows', '-O2', '-s',
             '-o', str(output), str(source), str(resource_object), '-lshell32', '-ladvapi32',
         ], check=True)
+        with output.open('ab') as executable:
+            executable.write(packed)
+            executable.write(struct.pack('<I', len(packed)))
+            executable.write(b'MNEMO001')
     print(f'{output} ({output.stat().st_size} bytes)')
 
 

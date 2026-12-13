@@ -36,7 +36,12 @@ function Get-MnemoRelativePath {
 function Resolve-MnemoHistoryPath {
     param([string]$Root, [string]$Path)
     if (-not $Path) { return '' }
-    if ([IO.Path]::IsPathRooted($Path)) { return $Path }
+    if ([IO.Path]::IsPathRooted($Path)) {
+        $oldDrive = [IO.Path]::GetPathRoot($Path)
+        $currentDrive = [IO.Path]::GetPathRoot($Root)
+        if ($oldDrive -ne $currentDrive) { return (Join-Path $currentDrive $Path.Substring($oldDrive.Length)) }
+        return $Path
+    }
     return (Join-Path $Root $Path)
 }
 

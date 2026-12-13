@@ -8,7 +8,7 @@ MnemoSync runs on Windows 10 and 11 with Windows PowerShell 5.1, WinForms, roboc
 
 1. Run `MnemoSync.exe`. It contains the application and does not extract files. `Iniciar.bat` starts the script version from the project folder.
 2. Approve the Windows administrator prompt.
-3. Connect a backup drive and choose **Fazer backup**, **Restaurar**, or **Histórico**. On the backup screen, choose the ZIP file path and select the data to include. The file must be inside `X:\MnemoSync\` on a local or removable drive other than C:.
+3. Connect a backup drive and choose **Fazer backup**, **Restaurar**, or **Histórico**. On the backup screen, choose the folder and ZIP filename, then select the data to include. The ZIP is saved at the exact path chosen on a local or removable drive other than C:.
 
 The app looks for existing backups when it opens. During restore, it selects the newest valid backup and marks programs already installed on the current PC. If winget is missing, MnemoSync offers to open the Microsoft Store page for App Installer. Internet access is needed to reinstall programs. The EXE uses Windows PowerShell 5.1 included with Windows 10 and 11.
 
@@ -27,7 +27,7 @@ MnemoSync does not save license keys or serial numbers, drivers, program install
 
 ## Backup format
 
-All program files on the drive are under `X:\MnemoSync\`. Each new backup is a single file named `BACKUP_<PC>_<yyyy-MM-dd_HHmm>.zip`. It contains `manifest.json`, `apps\winget.json`, `apps\todos_programas.csv`, `apps\manuais.csv`, `wifi\*.xml`, `dados\`, `logs\`, and `relatorios\`. The root `historico.json` records each operation. A valid manifest has `"formato": "MnemoSync"` and `"versaoFormato": 1`. MnemoSync uses a temporary folder under `X:\MnemoSync\` while copying or restoring ZIP data, then removes that folder when the operation succeeds. The drive needs space for the uncompressed copy and the ZIP while the backup runs.
+The ZIP is saved in the folder selected by the user. It contains `manifest.json`, `apps\winget.json`, `apps\todos_programas.csv`, `apps\manuais.csv`, `wifi\*.xml`, `dados\`, `logs\`, and `relatorios\`. MnemoSync keeps `historico.json` and temporary work folders under `X:\MnemoSync\` on the same drive. The history records the ZIP path so the program can find it for restore. A valid manifest has `"formato": "MnemoSync"` and `"versaoFormato": 1`. Temporary folders are removed when the operation succeeds. The drive needs space for the uncompressed copy and the ZIP while the backup runs.
 
 Restore asks once how to handle files that already exist: skip them, replace them, or keep both. With **Manter os dois**, the existing file is renamed before the saved file is copied. MnemoSync does not delete user files. Logs and reports can be read from **Histórico**.
 
