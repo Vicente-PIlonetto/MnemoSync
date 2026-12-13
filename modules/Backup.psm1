@@ -197,13 +197,25 @@ function Invoke-MnemoBackup {
                 if ($item.excluidos) { $extra = @('/XD') + @($item.excluidos | ForEach-Object { '"' + $_ + '"' }) }
                 $code = Invoke-MnemoRobocopy -Source $item.origem -Destination $dest -LogPath $log -State $State -Extra $extra
                 Write-MnemoLog -Path $log -Message ('{0}: robocopy returned {1}.' -f $item.nome, $code) | Out-Null
-                if ($code -ge 8) { $reason = $item.nome + ': robocopy failed with code ' + $code + '.'; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
+                $verified = $code -lt 8
+                if (-not $verified) { $reason = $item.nome + ': robocopy failed with code ' + $code + '.'; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
                 if ($State.Cancel) { break }
+                $State.Current = 'Checking ' + $item.nome + '...'
                 $size = Measure-MnemoItem -Path $dest
-                $saved += [pscustomobject]@{ id=$item.id; nome=$item.nome; origem=$item.origem; relativo=$item.relativo; tamanhoBytes=[long]$size.Bytes; numeroArquivos=[long]$size.Files; excluidos=@($item.excluidos) }
+                if ($verified) {
+                    $original = Measure-MnemoItem -Path $item.origem -ExcludedPaths @($item.excluidos) -State $State
+                    if ($original.Files -ne $size.Files -or $original.Bytes -ne $size.Bytes) {
+                        $verified = $false
+                        $reason = ('{0}: file count source {1}, backup {2}; size source {3} bytes, backup {4} bytes.' -f $item.nome, $original.Files, $size.Files, $original.Bytes, $size.Bytes)
+                        Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null
+                        $reasons += $reason
+                        $errors++
+                    }
+                }
+                $saved += [pscustomobject]@{ id=$item.id; nome=$item.nome; origem=$item.origem; relativo=$item.relativo; tamanhoBytes=[long]$size.Bytes; numeroArquivos=[long]$size.Files; verificado=[bool]$verified; excluidos=@($item.excluidos) }
                 $total += [long]$size.Bytes
                 $files += [long]$size.Files
-            } catch { $reason = $item.nome + ': ' + $_.Exception.Message; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
+            } catch { if ($State.Cancel) { break }; $reason = $item.nome + ': ' + $_.Exception.Message; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
         }
         $result = if ($State.Cancel) { 'Cancelled' } elseif ($errors -gt 0) { 'Finished with warnings' } else { 'Finished' }
         if (-not $State.Cancel) { Save-MnemoManifest -BackupPath $backup -Items $saved -TotalBytes $total -FileCount $files | Out-Null }
@@ -213,16 +225,25 @@ function Invoke-MnemoBackup {
         if ($ArchivePath -and -not $State.Cancel) {
             $State.Current = 'Compressing backup...'
             $State.Percent = 85
-            Save-MnemoArchive -Source $backup -ArchivePath $ArchivePath
+            $tempArchive = Join-Path $base ('_arquivo_' + [guid]::NewGuid().ToString('N') + '.tmp')
+            Save-MnemoArchive -Source $backup -ArchivePath $tempArchive
+            $State.Current = 'Checking ZIP...'
+            Test-MnemoArchive -Source $backup -ArchivePath $tempArchive -State $State
+            [IO.File]::Move($tempArchive, $ArchivePath)
             $storedBackup = $ArchivePath
             $storedLog = $ArchivePath + '!logs/backup.txt'
         }
         Add-MnemoHistory -Root $base -Type 'backup' -Result $result -BackupPath $storedBackup -LogPath $storedLog
-        $State.Result = [pscustomobject]@{ Result=$result; Items=$saved.Count; Files=$files; Bytes=$total; Errors=$errors; Reasons=@($reasons); Seconds=[int]((Get-Date)-$started).TotalSeconds; Log=$storedLog; Backup=$storedBackup }
+        $State.Result = [pscustomobject]@{ Result=$result; Items=@($saved | Where-Object { $_.verificado }).Count; Partial=@($saved | Where-Object { -not $_.verificado }).Count; Files=$files; Bytes=$total; Errors=$errors; Reasons=@($reasons); Seconds=[int]((Get-Date)-$started).TotalSeconds; Log=$storedLog; Backup=$storedBackup }
         if ($ArchivePath -and -not $State.Cancel) { Remove-Item -LiteralPath $backup -Recurse -Force }
     } catch {
-        $State.Error = $_.Exception.Message
-        try { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; Add-MnemoHistory -Root $base -Type 'backup' -Result 'Failed' -BackupPath $backup -LogPath $log } catch {}
+        if ($State.Cancel) {
+            try { Add-MnemoHistory -Root $base -Type 'backup' -Result 'Cancelled' -BackupPath $backup -LogPath $log } catch {}
+            $State.Result = [pscustomobject]@{ Result='Cancelled'; Items=0; Partial=0; Files=$files; Bytes=$total; Errors=$errors; Reasons=@(); Seconds=[int]((Get-Date)-$started).TotalSeconds; Log=$log; Backup=$backup }
+        } else {
+            $State.Error = $_.Exception.Message
+            try { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; Add-MnemoHistory -Root $base -Type 'backup' -Result 'Failed' -BackupPath $backup -LogPath $log } catch {}
+        }
     } finally { $State.Percent = 100; $State.Done = $true }
 }
 

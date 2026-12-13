@@ -12,6 +12,49 @@ function Save-MnemoArchive {
     [IO.Compression.ZipFile]::CreateFromDirectory($Source, $ArchivePath, [IO.Compression.CompressionLevel]::Optimal, $false)
 }
 
+function Test-MnemoArchive {
+    param([string]$Source, [string]$ArchivePath, [hashtable]$State)
+    Initialize-MnemoArchive
+    $files = @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force -ErrorAction Stop)
+    $prefix = [IO.Path]::GetFullPath($Source).TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)) + [IO.Path]::DirectorySeparatorChar
+    $zip = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    try {
+        $entries = @{}
+        foreach ($entry in $zip.Entries) {
+            if (-not $entry.Name) { continue }
+            if ($entries.ContainsKey($entry.FullName)) { throw ('Duplicate file in ZIP: ' + $entry.FullName) }
+            $entries[$entry.FullName] = $entry
+        }
+        $index = 0
+        foreach ($file in $files) {
+            if ($State -and $State.Cancel) { throw [OperationCanceledException]::new('ZIP check cancelled.') }
+            $relative = $file.FullName.Substring($prefix.Length).Replace([IO.Path]::DirectorySeparatorChar, [char]'/')
+            if (-not $entries.ContainsKey($relative)) { throw ('File missing from ZIP: ' + $relative) }
+            $entry = $entries[$relative]
+            if ($entry.Length -ne $file.Length) { throw ('File size differs in ZIP: ' + $relative) }
+            $sourceStream = $null
+            $zipStream = $null
+            $hash = [Security.Cryptography.SHA256]::Create()
+            try {
+                $sourceStream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                $zipStream = $entry.Open()
+                $sourceHash = [Convert]::ToBase64String($hash.ComputeHash($sourceStream))
+                $zipHash = [Convert]::ToBase64String($hash.ComputeHash($zipStream))
+                if ($sourceHash -ne $zipHash) { throw ('File contents differ in ZIP: ' + $relative) }
+            } finally {
+                if ($sourceStream) { $sourceStream.Dispose() }
+                if ($zipStream) { $zipStream.Dispose() }
+                $hash.Dispose()
+            }
+            [void]$entries.Remove($relative)
+            $index++
+            if ($State) { $State.Percent = 85 + [int](10 * $index / [math]::Max(1, $files.Count)) }
+        }
+        if ($entries.Count -gt 0) { throw ('Unexpected file in ZIP: ' + @($entries.Keys)[0]) }
+    } finally { $zip.Dispose() }
+    Read-MnemoArchiveManifest -ArchivePath $ArchivePath | Out-Null
+}
+
 function Expand-MnemoArchive {
     param([string]$ArchivePath, [string]$Destination)
     Initialize-MnemoArchive
@@ -65,4 +108,4 @@ function Read-MnemoArchiveManifest {
     return $manifest
 }
 
-Export-ModuleMember -Function Initialize-MnemoArchive, Save-MnemoArchive, Expand-MnemoArchive, Get-MnemoArchiveEntries, Read-MnemoArchiveEntry, Add-MnemoArchiveFile, Read-MnemoArchiveManifest
+Export-ModuleMember -Function Initialize-MnemoArchive, Save-MnemoArchive, Test-MnemoArchive, Expand-MnemoArchive, Get-MnemoArchiveEntries, Read-MnemoArchiveEntry, Add-MnemoArchiveFile, Read-MnemoArchiveManifest

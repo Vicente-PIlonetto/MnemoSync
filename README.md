@@ -40,7 +40,7 @@ MnemoSync does not save license keys, serial numbers, drivers, installers, insta
 
 ## Backup format
 
-The ZIP contains `manifest.json`, `apps\winget.json`, `apps\todos_programas.csv`, `apps\manuais.csv`, `wifi\*.xml`, `dados\`, `logs\`, and `relatorios\`. The ZIP is saved at the chosen path. `X:\MnemoSync\` on the same drive holds `historico.json` and temporary work folders. A valid manifest has `"formato": "MnemoSync"` and `"versaoFormato": 1`. The drive needs space for the uncompressed files and the ZIP while backup runs.
+The ZIP contains `manifest.json`, `apps\winget.json`, `apps\todos_programas.csv`, `apps\manuais.csv`, `wifi\*.xml`, `dados\`, `logs\`, and `relatorios\`. The ZIP is saved at the chosen path. `X:\MnemoSync\` on the same drive holds `historico.json` and temporary work folders. A valid manifest has `"formato": "MnemoSync"` and `"versaoFormato": 1`. Each saved item has a `verificado` flag. Failed copies and file count or size differences mark an item incomplete; such items start unchecked on Restore. MnemoSync reads the ZIP and compares every file with the temporary copy before moving it to the chosen path. The drive needs space for the uncompressed files and the ZIP while backup runs.
 
 Restore asks once how to handle existing files: **Skip**, **Replace**, or **Keep both**. With **Keep both**, the existing file is renamed before copying the saved one. Logs and reports are available in **History**.
 

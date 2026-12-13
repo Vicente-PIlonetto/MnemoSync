@@ -11,6 +11,7 @@ for argument in "$@"; do
 done
 mkdir -p "$target_dir"
 while IFS= read -r -d '' file; do
+    if [[ "${MNEMOSYNC_TEST_ROBOCOPY_SKIP_FILE:-}" == "${file##*/}" ]]; then continue; fi
     relative=${file#"$source_dir"/}
     destination="$target_dir/$relative"
     mkdir -p "$(dirname "$destination")"

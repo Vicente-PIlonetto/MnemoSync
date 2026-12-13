@@ -274,7 +274,7 @@ function Show-MnemoHome {
     $script:form.Controls.Add((New-MnemoLabel -Text 'Open logs and restore reports.' -X 205 -Y 381 -Width 490 -Size 9))
     $script:knownBackups = @()
     $script:form.Controls.Add((New-MnemoLabel -Text 'Restore accepts a backup ZIP or a folder containing backups.' -X 24 -Y 470 -Width 830))
-    $script:form.Controls.Add((New-MnemoLabel -Text 'Version 1.0.7' -X 24 -Y 562 -Width 300))
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Version 1.0.8' -X 24 -Y 562 -Width 300))
 }
 
 function Update-MnemoBackupTotal {
@@ -530,9 +530,16 @@ function Start-MnemoBackupFromForm {
     $wifi = $script:backupChecks.GetItemChecked($script:wifiIndex)
     $done = {
         param($finished)
-        if ($finished.Error) { Show-MnemoText -Title 'Backup failed' -Text $finished.Error; return }
+        if ($finished.Error) {
+            $text = $finished.Error
+            if ($finished.LogPath) { $text += "`r`n`r`n" + (Read-MnemoLog -Path $finished.LogPath) }
+            Show-MnemoText -Title 'Backup failed' -Text $text
+            return
+        }
         $r = $finished.Result
-        $text = ("{0}`r`n{1} items saved`r`n{2} files`r`n{3:N2} GB`r`n{4} seconds`r`n{5} errors" -f $r.Result, $r.Items, $r.Files, ($r.Bytes / 1GB), $r.Seconds, $r.Errors)
+        $text = ("{0}`r`n{1} items checked`r`n{2} files in ZIP`r`n{3:N2} GB`r`n{4} seconds`r`n{5} errors" -f $r.Result, $r.Items, $r.Files, ($r.Bytes / 1GB), $r.Seconds, $r.Errors)
+        if ($r.Partial -eq 1) { $text += "`r`n1 item incomplete" }
+        elseif ($r.Partial -gt 1) { $text += ("`r`n{0} items incomplete" -f $r.Partial) }
         if ($r.Reasons.Count -gt 0) { $text += "`r`n`r`nFirst error:`r`n" + $r.Reasons[0]; if ($r.Reasons.Count -gt 1) { $text += "`r`nOther errors are in the log." } }
         Show-MnemoResult -Title 'Backup finished' -Summary $text -Log $r.Log
     }
@@ -688,7 +695,11 @@ function Update-MnemoRestoreSelection {
         [void]$script:appList.Items.Add(($id + ' — ' + $status), (-not $already))
     }
     $script:dataItems = @($backup.Manifest.itens)
-    foreach ($item in $script:dataItems) { [void]$script:dataList.Items.Add($item.nome, $true) }
+    foreach ($item in $script:dataItems) {
+        $complete = -not ($item.PSObject.Properties['verificado'] -and -not $item.verificado)
+        $label = if ($complete) { $item.nome } else { $item.nome + ' (incomplete backup)' }
+        [void]$script:dataList.Items.Add($label, $complete)
+    }
     if ($backup.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) {
         $script:wifiCheck.Checked = @((Get-MnemoArchiveEntries -ArchivePath $backup.Path) | Where-Object { $_ -match '^wifi/.+\.xml$' }).Count -gt 0
     } else {
