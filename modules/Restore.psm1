@@ -91,6 +91,7 @@ function Invoke-MnemoRestore {
     $State.LogPath = $log
     $pending = @()
     $errors = 0
+    $reasons = @()
     $restored = 0
     $installed = 0
     try {
@@ -109,8 +110,8 @@ function Invoke-MnemoRestore {
             $State.AppStatuses[$id] = 'installing'
             try {
                 if (Install-MnemoApp -Id $id -LogPath $log) { $State.AppStatuses[$id] = 'installed'; $installed++ }
-                else { $State.AppStatuses[$id] = 'failed'; $pending += ('Install manually: ' + $id); $errors++ }
-            } catch { $State.AppStatuses[$id] = 'failed'; $pending += ('Install manually: ' + $id); Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; $errors++ }
+                else { $State.AppStatuses[$id] = 'failed'; $pending += ('Install manually: ' + $id); $reason = 'winget could not install ' + $id + '.'; $reasons += $reason; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $errors++ }
+            } catch { $State.AppStatuses[$id] = 'failed'; $pending += ('Install manually: ' + $id); $reason = $_.Exception.Message; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
             $step++; $State.Percent = [int](100 * $step / $steps)
         }
         foreach ($item in $Items) {
@@ -121,7 +122,9 @@ function Invoke-MnemoRestore {
             if ($target -and $target.StartsWith(($root.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) { $target = '' }
             if (-not $target -or -not (Test-Path -LiteralPath $source -PathType Container)) {
                 $pending += ('Restore manually: ' + $item.nome + ' (' + $item.origem + ')')
-                Write-MnemoLog -Path $log -Level 'ERRO' -Message ('Source or destination unavailable: ' + $item.nome) | Out-Null
+                $reason = if (-not (Test-Path -LiteralPath $source -PathType Container)) { 'Saved files missing for ' + $item.nome + ': ' + $source } else { 'Destination unavailable for ' + $item.nome + '.' }
+                Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null
+                $reasons += $reason
                 $errors++; $step++; continue
             }
             try {
@@ -129,8 +132,8 @@ function Invoke-MnemoRestore {
                 $extra = if ($Policy -eq 'Pular' -or $Policy -eq 'Manter os dois') { @('/XC','/XN','/XO') } else { @('/IS','/IT') }
                 $code = Invoke-MnemoRobocopy -Source $source -Destination $target -LogPath $log -State $State -Extra $extra
                 Write-MnemoLog -Path $log -Message ('{0}: robocopy returned {1}.' -f $item.nome, $code) | Out-Null
-                if ($code -ge 8) { $errors++; $pending += ('Check files: ' + $item.nome) } else { $restored++ }
-            } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; $pending += ('Check files: ' + $item.nome); $errors++ }
+                if ($code -ge 8) { $reason = $item.nome + ': robocopy failed with code ' + $code + '.'; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++; $pending += ('Check files: ' + $item.nome) } else { $restored++ }
+            } catch { $reason = $item.nome + ': ' + $_.Exception.Message; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $pending += ('Check files: ' + $item.nome); $errors++ }
             $step++; $State.Percent = [int](100 * $step / $steps)
         }
         if ($Wifi -and -not $State.Cancel) {
@@ -139,8 +142,8 @@ function Invoke-MnemoRestore {
                 try {
                     $output = & netsh.exe wlan add profile "filename=$($file.FullName)" 2>&1
                     foreach ($line in @($output)) { Write-MnemoLog -Path $log -Message ([string]$line) | Out-Null }
-                    if ($LASTEXITCODE -ne 0) { $pending += ('Import Wi-Fi network: ' + $file.Name); $errors++ }
-                } catch { $pending += ('Import Wi-Fi network: ' + $file.Name); Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; $errors++ }
+                    if ($LASTEXITCODE -ne 0) { $reason = 'Wi-Fi import failed for ' + $file.Name + ' (netsh code ' + $LASTEXITCODE + ').'; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $pending += ('Import Wi-Fi network: ' + $file.Name); $errors++ }
+                } catch { $reason = 'Wi-Fi import ' + $file.Name + ': ' + $_.Exception.Message; $pending += ('Import Wi-Fi network: ' + $file.Name); Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
             }
         }
         $result = if ($State.Cancel) { 'Cancelled' } elseif ($errors -gt 0) { 'Finished with warnings' } else { 'Finished' }
@@ -161,7 +164,7 @@ function Invoke-MnemoRestore {
             $storedPending = $archivePath + '!' + $pendingEntry
         }
         Add-MnemoHistory -Root $root -Type 'restore' -Result $result -BackupPath $storedBackup -LogPath $storedLog -PendingPath $storedPending
-        $State.Result = [pscustomobject]@{ Result=$result; Installed=$installed; Restored=$restored; Errors=$errors; Pending=$pending.Count; PendingPath=$storedPending; Log=$storedLog; Seconds=[int]((Get-Date)-$started).TotalSeconds }
+        $State.Result = [pscustomobject]@{ Result=$result; Installed=$installed; Restored=$restored; Errors=$errors; Reasons=@($reasons); Pending=$pending.Count; PendingPath=$storedPending; Log=$storedLog; Seconds=[int]((Get-Date)-$started).TotalSeconds }
         if ($archivePath) { Remove-Item -LiteralPath $BackupPath -Recurse -Force }
     } catch {
         $State.Error = $_.Exception.Message

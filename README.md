@@ -48,4 +48,4 @@ Restore asks once how to handle files that already exist: skip them, replace the
 
 On Windows, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\MnemoSync.ps1 -Teste`. This creates an example file, backs it up to a local test folder, restores it to another local folder, and compares the contents. The test path is printed at the end. It does not need an external drive or administrator rights.
 
-`tests/Logic.ps1` also checks a ZIP saved in a chosen folder, explicit ZIP and folder selection, invalid ZIP handling, restore conflict choices, history, and temporary folder cleanup. On Windows it uses robocopy. On Linux it uses a test copy fixture; that run does not verify WinForms or Windows PowerShell 5.1.
+`tests/Logic.ps1` also checks a ZIP saved in a chosen folder, explicit ZIP and folder selection, error reasons for invalid backups and failed copies, restore conflict choices, history, and temporary folder cleanup. On Windows it uses robocopy. On Linux it uses a test copy fixture; that run does not verify WinForms or Windows PowerShell 5.1.

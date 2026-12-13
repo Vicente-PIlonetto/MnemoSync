@@ -52,10 +52,18 @@ try {
     Assert-Mnemo ($byFolder.Count -eq 1 -and $byFolder[0].Path -eq $archive) 'Selected folder did not filter invalid ZIPs.'
     $emptyFolder = Join-Path $drive 'empty'
     New-Item -ItemType Directory -Path $emptyFolder | Out-Null
-    Assert-Mnemo ((@(Find-MnemoBackupsAtPath -Path $emptyFolder)).Count -eq 0) 'Empty folder returned a backup.'
+    $emptyScan = New-MnemoTestState
+    Invoke-MnemoFindBackupsAtPath -Path $emptyFolder -State $emptyScan
+    Assert-Mnemo ($emptyScan.Done -and $emptyScan.Error -match 'No ZIP files') 'Empty folder did not explain why no backup was found.'
     $scan = New-MnemoTestState
     Invoke-MnemoFindBackupsAtPath -Path $invalidZip -State $scan
-    Assert-Mnemo ($scan.Done -and $scan.Error) 'Invalid selected ZIP did not report an error.'
+    Assert-Mnemo ($scan.Done -and $scan.Error -match 'invalid') 'Invalid selected ZIP did not report the cause.'
+    $invalidFolder = Join-Path $drive 'invalid'
+    New-Item -ItemType Directory -Path $invalidFolder | Out-Null
+    Copy-Item -LiteralPath $invalidZip -Destination $invalidFolder
+    $scan = New-MnemoTestState
+    Invoke-MnemoFindBackupsAtPath -Path $invalidFolder -State $scan
+    Assert-Mnemo ($scan.Done -and $scan.Error -match 'broken.zip') 'Folder with an invalid ZIP did not name the bad file.'
     $unpacked = Join-Path $drive 'Unpacked backup'
     Expand-MnemoArchive -ArchivePath $archive -Destination $unpacked
     $byUnpacked = @(Find-MnemoBackupsAtPath -Path $unpacked)
@@ -81,7 +89,17 @@ try {
     Assert-Mnemo ((Get-Content -LiteralPath $targetFile -Raw).Trim() -eq 'Conteudo original com acento: memória.') 'Replace policy did not restore the saved file.'
     Assert-Mnemo ((@(Get-MnemoHistory -Root (Join-Path $drive 'MnemoSync'))).Count -eq 4) 'History did not record the backup and restores.'
     Assert-Mnemo (-not (Get-ChildItem -LiteralPath (Join-Path $drive 'MnemoSync') -Directory -Filter '_restauracao_*')) 'Restore left its temporary folder behind.'
-    Write-Output 'OK: chosen ZIP/folder, invalid ZIP, manifest, restore choices, history, cleanup.'
+    $env:MNEMOSYNC_TEST_ROBOCOPY_EXIT = '8'
+    $warning = New-MnemoTestState
+    Invoke-MnemoBackup -Root $drive -Items @($item) -Wifi $false -State $warning -SkipApps $true -ArchivePath (Join-Path $chosen 'Warning backup.zip')
+    Assert-Mnemo ($warning.Done -and -not $warning.Error -and $warning.Result.Errors -eq 1) 'robocopy failure was not counted in backup.'
+    Assert-Mnemo ($warning.Result.Reasons[0] -match 'robocopy failed with code 8') 'Backup summary did not explain the robocopy failure.'
+    $warningRestore = New-MnemoTestState
+    Invoke-MnemoRestore -BackupPath $archive -Manifest $manifest -Items @($manifest.itens) -AppIds @() -Wifi $false -Policy 'Pular' -State $warningRestore -DestinationOverrides @{ Teste=$target } -WorkRoot (Join-Path $drive 'MnemoSync')
+    Assert-Mnemo ($warningRestore.Done -and -not $warningRestore.Error -and $warningRestore.Result.Errors -eq 1) 'robocopy failure was not counted in restore.'
+    Assert-Mnemo ($warningRestore.Result.Reasons[0] -match 'robocopy failed with code 8') 'Restore summary did not explain the robocopy failure.'
+    Write-Output 'OK: chosen ZIP/folder, failure reasons, manifest, restore choices, history, cleanup.'
 } finally {
+    Remove-Item Env:MNEMOSYNC_TEST_ROBOCOPY_EXIT -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
 }

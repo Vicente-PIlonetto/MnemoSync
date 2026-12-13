@@ -17,4 +17,5 @@ while IFS= read -r -d '' file; do
     if [[ "$skip" == 1 && -e "$destination" ]]; then continue; fi
     cp -p "$file" "$destination"
 done < <(find "$source_dir" -type f -print0)
+if [[ -n "${MNEMOSYNC_TEST_ROBOCOPY_EXIT:-}" ]]; then exit "$MNEMOSYNC_TEST_ROBOCOPY_EXIT"; fi
 exit 1

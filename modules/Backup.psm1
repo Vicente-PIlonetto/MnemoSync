@@ -162,6 +162,7 @@ function Invoke-MnemoBackup {
     $State.LogPath = $log
     $State.BackupPath = $backup
     $errors = 0
+    $reasons = @()
     $saved = @()
     $total = [long]0
     $files = [long]0
@@ -171,8 +172,8 @@ function Invoke-MnemoBackup {
             $State.Current = 'Saving installed programs list...'
             try {
                 $apps = Export-MnemoApps -BackupPath $backup -LogPath $log
-                if (-not $apps.WingetOk) { Write-MnemoLog -Path $log -Level 'AVISO' -Message 'winget export failed. The registry app list was saved.' | Out-Null; $errors++ }
-            } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; $errors++ }
+                if (-not $apps.WingetOk) { $reason = 'winget could not export the app list. The registry app list was saved.'; Write-MnemoLog -Path $log -Level 'AVISO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
+            } catch { $reason = 'App list: ' + $_.Exception.Message; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
         }
         if ($Wifi -and -not $State.Cancel) {
             $State.Current = 'Saving Wi-Fi networks...'
@@ -181,8 +182,8 @@ function Invoke-MnemoBackup {
             try {
                 $output = & netsh.exe wlan export profile key=clear "folder=$wifiPath" 2>&1
                 foreach ($line in @($output)) { Write-MnemoLog -Path $log -Message ([string]$line) | Out-Null }
-                if ($LASTEXITCODE -ne 0) { $errors++ }
-            } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message $_.Exception.Message | Out-Null; $errors++ }
+                if ($LASTEXITCODE -ne 0) { $reason = 'Wi-Fi export failed (netsh code ' + $LASTEXITCODE + ').'; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
+            } catch { $reason = 'Wi-Fi export: ' + $_.Exception.Message; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
         }
         $index = 0
         foreach ($item in $Items) {
@@ -196,13 +197,13 @@ function Invoke-MnemoBackup {
                 if ($item.excluidos) { $extra = @('/XD') + @($item.excluidos | ForEach-Object { '"' + $_ + '"' }) }
                 $code = Invoke-MnemoRobocopy -Source $item.origem -Destination $dest -LogPath $log -State $State -Extra $extra
                 Write-MnemoLog -Path $log -Message ('{0}: robocopy returned {1}.' -f $item.nome, $code) | Out-Null
-                if ($code -ge 8) { $errors++ }
+                if ($code -ge 8) { $reason = $item.nome + ': robocopy failed with code ' + $code + '.'; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
                 if ($State.Cancel) { break }
                 $size = Measure-MnemoItem -Path $dest
                 $saved += [pscustomobject]@{ id=$item.id; nome=$item.nome; origem=$item.origem; relativo=$item.relativo; tamanhoBytes=[long]$size.Bytes; numeroArquivos=[long]$size.Files; excluidos=@($item.excluidos) }
                 $total += [long]$size.Bytes
                 $files += [long]$size.Files
-            } catch { Write-MnemoLog -Path $log -Level 'ERRO' -Message ($item.nome + ': ' + $_.Exception.Message) | Out-Null; $errors++ }
+            } catch { $reason = $item.nome + ': ' + $_.Exception.Message; Write-MnemoLog -Path $log -Level 'ERRO' -Message $reason | Out-Null; $reasons += $reason; $errors++ }
         }
         $result = if ($State.Cancel) { 'Cancelled' } elseif ($errors -gt 0) { 'Finished with warnings' } else { 'Finished' }
         if (-not $State.Cancel) { Save-MnemoManifest -BackupPath $backup -Items $saved -TotalBytes $total -FileCount $files | Out-Null }
@@ -217,7 +218,7 @@ function Invoke-MnemoBackup {
             $storedLog = $ArchivePath + '!logs/backup.txt'
         }
         Add-MnemoHistory -Root $base -Type 'backup' -Result $result -BackupPath $storedBackup -LogPath $storedLog
-        $State.Result = [pscustomobject]@{ Result=$result; Items=$saved.Count; Files=$files; Bytes=$total; Errors=$errors; Seconds=[int]((Get-Date)-$started).TotalSeconds; Log=$storedLog; Backup=$storedBackup }
+        $State.Result = [pscustomobject]@{ Result=$result; Items=$saved.Count; Files=$files; Bytes=$total; Errors=$errors; Reasons=@($reasons); Seconds=[int]((Get-Date)-$started).TotalSeconds; Log=$storedLog; Backup=$storedBackup }
         if ($ArchivePath -and -not $State.Cancel) { Remove-Item -LiteralPath $backup -Recurse -Force }
     } catch {
         $State.Error = $_.Exception.Message

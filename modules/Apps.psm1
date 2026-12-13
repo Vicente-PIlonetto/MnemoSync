@@ -88,7 +88,11 @@ function Install-MnemoApp {
     if ($Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw 'Invalid app ID.' }
     $output = & winget.exe install --id $Id -e --silent --accept-package-agreements --accept-source-agreements 2>&1
     foreach ($line in @($output)) { Add-Content -LiteralPath $LogPath -Value ([string]$line) -Encoding Unicode }
-    return ($LASTEXITCODE -eq 0)
+    if ($LASTEXITCODE -ne 0) {
+        $detail = [string]($output | Select-Object -Last 1)
+        throw ('winget could not install ' + $Id + ' (code ' + $LASTEXITCODE + '). ' + $detail)
+    }
+    return $true
 }
 
 Export-ModuleMember -Function Test-MnemoWinget, Open-MnemoWingetStore, Get-MnemoRegistryApps, Read-MnemoWingetIds, Export-MnemoApps, Get-MnemoInstalledWingetIds, Install-MnemoApp
