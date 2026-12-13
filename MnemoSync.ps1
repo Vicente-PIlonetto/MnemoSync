@@ -24,6 +24,10 @@ function Invoke-MnemoTest {
     $manifest = Read-MnemoArchiveManifest -ArchivePath $backup
     $found = @(Find-MnemoBackups -Roots @($drive))
     if ($found.Count -ne 1 -or $found[0].Path -ne $backup) { throw 'The selected ZIP was not found in history.' }
+    $selected = @(Find-MnemoBackupsAtPath -Path $selectedFolder)
+    if ($selected.Count -ne 1 -or $selected[0].Path -ne $backup) { throw 'The selected folder did not find the ZIP.' }
+    $selected = @(Find-MnemoBackupsAtPath -Path $backup)
+    if ($selected.Count -ne 1 -or $selected[0].Path -ne $backup) { throw 'The selected ZIP could not be opened.' }
     $state2 = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Percent=0; Current=''; Error=''; Result=$null; AppStatuses=[hashtable]::Synchronized(@{}) })
     Invoke-MnemoRestore -BackupPath $backup -Manifest $manifest -Items @($manifest.itens) -AppIds @() -Wifi $false -Policy 'Pular' -State $state2 -DestinationOverrides @{ Test=$target } -WorkRoot (Join-Path $drive 'MnemoSync')
     if ($state2.Error -or -not (Test-Path -LiteralPath (Join-Path $target 'example.txt'))) { throw ('Test restore failed: ' + $state2.Error) }
@@ -268,31 +272,9 @@ function Show-MnemoHome {
     $script:form.Controls.Add((New-MnemoLabel -Text 'Choose files and where to save the ZIP.' -X 205 -Y 211 -Width 490 -Size 9))
     $script:form.Controls.Add((New-MnemoLabel -Text 'Restore files and reinstall available apps.' -X 205 -Y 296 -Width 490 -Size 9))
     $script:form.Controls.Add((New-MnemoLabel -Text 'Review backups, restores, and logs.' -X 205 -Y 381 -Width 490 -Size 9))
-    $script:homeButtons = @($backup, $restore, $history)
-    foreach ($button in $script:homeButtons) { $button.Enabled = $false }
-    $script:homeStatus = New-MnemoLabel -Text 'Looking for backups...' -X 24 -Y 470 -Width 830
-    $script:form.Controls.Add($script:homeStatus)
-    $script:homeBar = New-Object System.Windows.Forms.ProgressBar
-    $script:homeBar.Location = New-Object System.Drawing.Point(24, 505)
-    $script:homeBar.Size = New-Object System.Drawing.Size(830, 12)
-    $script:homeBar.Style = [System.Windows.Forms.ProgressBarStyle]::Marquee
-    $script:homeBar.MarqueeAnimationSpeed = 35
-    $script:form.Controls.Add($script:homeBar)
-    $script:form.Controls.Add((New-MnemoLabel -Text 'Version 1.0.4' -X 24 -Y 562 -Width 300))
-    $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Current='Looking for backups...'; Error=''; Result=$null })
-    $done = {
-        param($finished)
-        $script:homeBar.Visible = $false
-        foreach ($button in $script:homeButtons) { $button.Enabled = $true }
-        if ($finished.Error) { $script:homeStatus.Text = 'Could not search for backups.'; return }
-        $script:knownBackups = @($finished.Result.Backups)
-        if ($script:knownBackups.Count -eq 0) { $script:homeStatus.Text = 'No backups found.'; return }
-        $latest = $script:knownBackups[0]
-        $drive = [IO.Path]::GetPathRoot($latest.Path).TrimEnd('\')
-        $date = $latest.Date.ToString('dd/MM/yyyy')
-        $script:homeStatus.Text = 'Backup found on {0} ({1}, {2})' -f $drive, $latest.Manifest.pc, $date
-    }
-    Start-MnemoWorker -ModuleName 'Drives' -FunctionName 'Invoke-MnemoFindBackups' -Parameters @{ State=$state } -State $state -OnDone $done
+    $script:knownBackups = @()
+    $script:form.Controls.Add((New-MnemoLabel -Text 'To restore, choose the backup file or its folder.' -X 24 -Y 470 -Width 830))
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Version 1.0.5' -X 24 -Y 562 -Width 300))
 }
 
 function Update-MnemoBackupTotal {
@@ -555,54 +537,129 @@ function Start-MnemoBackupFromForm {
 
 function Show-MnemoRestore {
     if ($script:job) { return }
-    $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Current='Looking for backups...'; Error=''; Result=$null })
-    Show-MnemoLoading -Title 'Restore' -Message 'Looking for backups...' -State $state
-    $done = {
-        param($finished)
-        if ($finished.Cancel) { Show-MnemoHome; return }
-        if ($finished.Error) { Show-MnemoText -Title 'Could not search for backups' -Text $finished.Error; return }
-        $script:knownBackups = @($finished.Result.Backups)
-        Show-MnemoRestoreItems
-    }
-    Start-MnemoWorker -ModuleName 'Drives' -FunctionName 'Invoke-MnemoFindBackups' -Parameters @{ State=$state } -State $state -OnDone $done
+    Show-MnemoRestoreItems
 }
 
 function Show-MnemoRestoreItems {
     New-MnemoPage -Title 'Restore'
     $script:progressText = $null
-    $script:form.Controls.Add((New-MnemoLabel -Text 'Available backup' -X 24 -Y 66))
+    $script:progressBar = $null
+    $script:knownBackups = @()
+    $script:selectedBackup = $null
+    $script:form.Controls.Add((New-MnemoLabel -Text '1. Choose a backup ZIP or its folder' -X 24 -Y 68 -Width 830 -Bold $true))
+    $script:restorePath = New-Object System.Windows.Forms.TextBox
+    $script:restorePath.Location = New-Object System.Drawing.Point(24, 100)
+    $script:restorePath.Size = New-Object System.Drawing.Size(470, 30)
+    $script:form.Controls.Add($script:restorePath)
+    $script:restoreFolder = New-MnemoButton -Text 'Browse folder' -X 506 -Y 96 -Width 166
+    $script:restoreFolder.Add_Click({
+        $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dialog.Description = 'Choose the folder containing the backup ZIP.'
+        if ($dialog.ShowDialog($script:form) -eq 'OK') { $script:restorePath.Text = $dialog.SelectedPath }
+    })
+    $script:form.Controls.Add($script:restoreFolder)
+    $script:restoreFile = New-MnemoButton -Text 'Browse ZIP' -X 684 -Y 96 -Width 170
+    $script:restoreFile.Add_Click({
+        $dialog = New-Object System.Windows.Forms.OpenFileDialog
+        $dialog.Title = 'Choose a MnemoSync backup ZIP'
+        $dialog.Filter = 'ZIP files (*.zip)|*.zip'
+        $dialog.CheckFileExists = $true
+        if ($dialog.ShowDialog($script:form) -eq 'OK') { $script:restorePath.Text = $dialog.FileName }
+    })
+    $script:form.Controls.Add($script:restoreFile)
+    $script:restoreSearch = New-MnemoButton -Text 'Find backups' -X 24 -Y 143 -Width 180
+    $script:restoreSearch.Add_Click({ Invoke-MnemoUi { Start-MnemoSearchChosenPath } })
+    $script:form.Controls.Add($script:restoreSearch)
+    $script:restoreStatus = New-MnemoLabel -Text 'Choose a ZIP file or folder, then find backups.' -X 220 -Y 150 -Width 634 -Height 28 -Size 9
+    $script:form.Controls.Add($script:restoreStatus)
+    $script:restoreBar = New-Object System.Windows.Forms.ProgressBar
+    $script:restoreBar.Location = New-Object System.Drawing.Point(24, 184)
+    $script:restoreBar.Size = New-Object System.Drawing.Size(830, 8)
+    $script:restoreBar.Style = [System.Windows.Forms.ProgressBarStyle]::Marquee
+    $script:restoreBar.MarqueeAnimationSpeed = 35
+    $script:restoreBar.Visible = $false
+    $script:form.Controls.Add($script:restoreBar)
+    $script:form.Controls.Add((New-MnemoLabel -Text '2. Select a backup' -X 24 -Y 195 -Width 830 -Bold $true))
     $script:restoreCombo = New-Object System.Windows.Forms.ComboBox
     $script:restoreCombo.DropDownStyle = 'DropDownList'
-    $script:restoreCombo.Location = New-Object System.Drawing.Point(24, 94)
+    $script:restoreCombo.Location = New-Object System.Drawing.Point(24, 225)
     $script:restoreCombo.Size = New-Object System.Drawing.Size(830, 30)
-    foreach ($backup in $script:knownBackups) {
-        $label = '{0} — {1} — {2:N2} GB' -f $backup.Manifest.pc, $backup.Date.ToString('dd/MM/yyyy HH:mm'), ([long]$backup.Manifest.tamanhoBytes / 1GB)
-        [void]$script:restoreCombo.Items.Add($label)
-    }
-    $script:restoreCombo.Add_SelectedIndexChanged({ Update-MnemoRestoreSelection })
+    $script:restoreCombo.Enabled = $false
+    $script:restoreCombo.Add_SelectedIndexChanged({ Invoke-MnemoUi { Update-MnemoRestoreSelection } })
     $script:form.Controls.Add($script:restoreCombo)
-    $script:form.Controls.Add((New-MnemoLabel -Text 'Apps' -X 24 -Y 145 -Width 370))
-    $script:form.Controls.Add((New-MnemoLabel -Text 'Files' -X 454 -Y 145 -Width 370))
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Apps' -X 24 -Y 275 -Width 370))
+    $script:form.Controls.Add((New-MnemoLabel -Text 'Files' -X 454 -Y 275 -Width 370))
     $script:appList = New-Object System.Windows.Forms.CheckedListBox
     $script:appList.CheckOnClick = $true
-    $script:appList.Location = New-Object System.Drawing.Point(24, 177)
-    $script:appList.Size = New-Object System.Drawing.Size(390, 290)
+    $script:appList.Location = New-Object System.Drawing.Point(24, 303)
+    $script:appList.Size = New-Object System.Drawing.Size(390, 190)
     $script:form.Controls.Add($script:appList)
     $script:dataList = New-Object System.Windows.Forms.CheckedListBox
     $script:dataList.CheckOnClick = $true
-    $script:dataList.Location = New-Object System.Drawing.Point(454, 177)
-    $script:dataList.Size = New-Object System.Drawing.Size(400, 290)
+    $script:dataList.Location = New-Object System.Drawing.Point(454, 303)
+    $script:dataList.Size = New-Object System.Drawing.Size(400, 190)
     $script:form.Controls.Add($script:dataList)
     $script:wifiCheck = New-Object System.Windows.Forms.CheckBox
     $script:wifiCheck.Text = 'Restore Wi-Fi networks'
-    $script:wifiCheck.Location = New-Object System.Drawing.Point(454, 483)
+    $script:wifiCheck.Location = New-Object System.Drawing.Point(454, 505)
     $script:wifiCheck.Size = New-Object System.Drawing.Size(300, 28)
+    $script:wifiCheck.Enabled = $false
     $script:form.Controls.Add($script:wifiCheck)
-    $start = New-MnemoButton -Text 'Start restore' -X 654 -Y 550 -Width 200
-    $start.Add_Click({ Invoke-MnemoUi { Start-MnemoRestoreFromForm } })
-    $script:form.Controls.Add($start)
-    if ($script:knownBackups.Count -gt 0) { $script:restoreCombo.SelectedIndex = 0 }
-    else { [System.Windows.Forms.MessageBox]::Show('No MnemoSync backup was found.', 'MnemoSync') | Out-Null }
+    $script:restoreStart = New-MnemoButton -Text 'Start restore' -X 654 -Y 550 -Width 200
+    $script:restoreStart.Enabled = $false
+    $script:restoreStart.Add_Click({ Invoke-MnemoUi { Start-MnemoRestoreFromForm } })
+    $script:form.Controls.Add($script:restoreStart)
+    $script:restorePath.Add_TextChanged({ Reset-MnemoRestoreSelection })
+}
+
+function Reset-MnemoRestoreSelection {
+    $script:selectedBackup = $null
+    $script:knownBackups = @()
+    $script:restoreCombo.Items.Clear()
+    $script:restoreCombo.Enabled = $false
+    $script:appList.Items.Clear()
+    $script:dataList.Items.Clear()
+    $script:wifiCheck.Checked = $false
+    $script:wifiCheck.Enabled = $false
+    $script:restoreStart.Enabled = $false
+    $script:restoreStatus.Text = 'Choose Find backups to check this location.'
+}
+
+function Start-MnemoSearchChosenPath {
+    if ($script:job) { return }
+    $path = $script:restorePath.Text.Trim()
+    if (-not $path) { $script:restoreStatus.Text = 'Choose a ZIP file or folder first.'; return }
+    Reset-MnemoRestoreSelection
+    $script:restorePath.Enabled = $false
+    $script:restoreFolder.Enabled = $false
+    $script:restoreFile.Enabled = $false
+    $script:restoreSearch.Enabled = $false
+    $script:restoreBar.Visible = $true
+    $script:restoreStatus.Text = 'Checking selected location...'
+    $script:progressText = $script:restoreStatus
+    $script:restoreBack = @($script:form.Controls | Where-Object { $_ -is [System.Windows.Forms.Button] -and $_.Text -eq 'Back' })
+    foreach ($button in $script:restoreBack) { $button.Enabled = $false }
+    $state = [hashtable]::Synchronized(@{ Cancel=$false; Done=$false; Current='Checking selected location...'; Error=''; Result=$null })
+    $done = {
+        param($finished)
+        $script:progressText = $null
+        $script:restoreBar.Visible = $false
+        $script:restorePath.Enabled = $true
+        $script:restoreFolder.Enabled = $true
+        $script:restoreFile.Enabled = $true
+        $script:restoreSearch.Enabled = $true
+        foreach ($button in $script:restoreBack) { $button.Enabled = $true }
+        if ($finished.Error) { $script:restoreStatus.Text = $finished.Error; return }
+        $script:knownBackups = @($finished.Result.Backups)
+        if ($script:knownBackups.Count -eq 0) { $script:restoreStatus.Text = 'No valid backups in this location.'; return }
+        foreach ($backup in $script:knownBackups) {
+            $label = '{0} — {1} — {2:N2} GB — {3}' -f $backup.Manifest.pc, $backup.Date.ToString('dd/MM/yyyy HH:mm'), ([long]$backup.Manifest.tamanhoBytes / 1GB), [IO.Path]::GetFileName($backup.Path)
+            [void]$script:restoreCombo.Items.Add($label)
+        }
+        $script:restoreCombo.Enabled = $true
+        $script:restoreStatus.Text = ('{0} backup(s) found. Select one below.' -f $script:knownBackups.Count)
+    }
+    Start-MnemoWorker -ModuleName 'Drives' -FunctionName 'Invoke-MnemoFindBackupsAtPath' -Parameters @{ Path=$path; State=$state } -State $state -OnDone $done
 }
 
 function Update-MnemoRestoreSelection {
@@ -610,6 +667,7 @@ function Update-MnemoRestoreSelection {
     if ($index -lt 0) { return }
     $backup = $script:knownBackups[$index]
     $script:selectedBackup = $backup
+    $script:restoreStart.Enabled = $false
     $script:appList.Items.Clear()
     $script:dataList.Items.Clear()
     $wingetPath = if ($backup.Path.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { $backup.Path + '!apps/winget.json' } else { Join-Path $backup.Path 'apps\winget.json' }
@@ -636,6 +694,8 @@ function Update-MnemoRestoreSelection {
         $answer = [System.Windows.Forms.MessageBox]::Show('winget was not found. Open App Installer in Microsoft Store?', 'MnemoSync', 'YesNo', 'Information')
         if ($answer -eq 'Yes') { Open-MnemoWingetStore }
     }
+    $script:wifiCheck.Enabled = $true
+    $script:restoreStart.Enabled = $true
 }
 
 function Select-MnemoConflictPolicy {

@@ -68,9 +68,7 @@ function Rename-MnemoConflicts {
 function Invoke-MnemoRestore {
     param([string]$BackupPath, [object]$Manifest, [object[]]$Items, [string[]]$AppIds, [bool]$Wifi, [string]$Policy, [hashtable]$State, [hashtable]$DestinationOverrides = @{}, [string]$WorkRoot = '')
     $started = Get-Date
-    $root = if ($WorkRoot) { $WorkRoot } elseif ($BackupPath.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) {
-        Join-Path ([IO.Path]::GetPathRoot($BackupPath)) 'MnemoSync'
-    } else { Split-Path -Parent $BackupPath }
+    $root = if ($WorkRoot) { $WorkRoot } else { Join-Path ([IO.Path]::GetPathRoot($BackupPath)) 'MnemoSync' }
     New-Item -ItemType Directory -Path $root -Force | Out-Null
     $archivePath = ''
     if ($BackupPath.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) {

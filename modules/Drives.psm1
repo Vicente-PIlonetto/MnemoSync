@@ -78,6 +78,40 @@ function Invoke-MnemoFindBackups {
     finally { $State.Done = $true }
 }
 
+function Find-MnemoBackupsAtPath {
+    param([string]$Path, [hashtable]$State)
+    if (-not (Test-Path -LiteralPath $Path)) { throw 'The selected path was not found.' }
+    $full = [IO.Path]::GetFullPath($Path)
+    $direct = Test-Path -LiteralPath $full -PathType Leaf
+    if ($direct -and -not $full.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { throw 'Choose a ZIP file or a folder.' }
+    $candidates = @()
+    if ($direct) { $candidates = @($full) }
+    elseif (Test-Path -LiteralPath (Join-Path $full 'manifest.json') -PathType Leaf) { $candidates = @($full) }
+    else {
+        $candidates += @(Get-ChildItem -LiteralPath $full -File -Filter '*.zip' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+        $candidates += @(Get-ChildItem -LiteralPath $full -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') -PathType Leaf } | ForEach-Object { $_.FullName })
+    }
+    $found = @()
+    foreach ($candidate in $candidates) {
+        if ($State -and $State.Cancel) { break }
+        try {
+            $manifest = if ($candidate.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { Read-MnemoArchiveManifest -ArchivePath $candidate } else { Read-MnemoManifest -BackupPath $candidate }
+            $root = Join-Path ([IO.Path]::GetPathRoot($candidate)) 'MnemoSync'
+            $found += [pscustomobject]@{ Root=$root; Path=$candidate; Manifest=$manifest; Date=[datetime]$manifest.data }
+        } catch {
+            if ($direct -or $candidate -eq $full) { throw ('The selected backup is invalid: ' + $_.Exception.Message) }
+        }
+    }
+    return @($found | Sort-Object Date -Descending)
+}
+
+function Invoke-MnemoFindBackupsAtPath {
+    param([string]$Path, [hashtable]$State)
+    try { $State.Result = [pscustomobject]@{ Backups = @(Find-MnemoBackupsAtPath -Path $Path -State $State) } }
+    catch { $State.Error = $_.Exception.Message }
+    finally { $State.Done = $true }
+}
+
 function Invoke-MnemoCheckDrive {
     param([string]$Path, [hashtable]$State)
     try {
@@ -89,4 +123,4 @@ function Invoke-MnemoCheckDrive {
     finally { $State.Done = $true }
 }
 
-Export-ModuleMember -Function Get-MnemoDrives, Find-MnemoBackups, Invoke-MnemoFindBackups, Invoke-MnemoCheckDrive
+Export-ModuleMember -Function Get-MnemoDrives, Find-MnemoBackups, Invoke-MnemoFindBackups, Find-MnemoBackupsAtPath, Invoke-MnemoFindBackupsAtPath, Invoke-MnemoCheckDrive

@@ -44,6 +44,22 @@ try {
     Assert-Mnemo ($manifest.itens.Count -eq 1) 'Manifest does not contain the selected folder.'
     $backups = @(Find-MnemoBackups -Roots @($drive))
     Assert-Mnemo ($backups.Count -eq 1 -and $backups[0].Path -eq $archive) 'Restore discovery did not find the ZIP at the chosen path.'
+    $byFile = @(Find-MnemoBackupsAtPath -Path $archive)
+    Assert-Mnemo ($byFile.Count -eq 1 -and $byFile[0].Path -eq $archive) 'Selected ZIP was not found.'
+    $invalidZip = Join-Path $chosen 'broken.zip'
+    'not a ZIP' | Set-Content -LiteralPath $invalidZip
+    $byFolder = @(Find-MnemoBackupsAtPath -Path $chosen)
+    Assert-Mnemo ($byFolder.Count -eq 1 -and $byFolder[0].Path -eq $archive) 'Selected folder did not filter invalid ZIPs.'
+    $emptyFolder = Join-Path $drive 'empty'
+    New-Item -ItemType Directory -Path $emptyFolder | Out-Null
+    Assert-Mnemo ((@(Find-MnemoBackupsAtPath -Path $emptyFolder)).Count -eq 0) 'Empty folder returned a backup.'
+    $scan = New-MnemoTestState
+    Invoke-MnemoFindBackupsAtPath -Path $invalidZip -State $scan
+    Assert-Mnemo ($scan.Done -and $scan.Error) 'Invalid selected ZIP did not report an error.'
+    $unpacked = Join-Path $drive 'Unpacked backup'
+    Expand-MnemoArchive -ArchivePath $archive -Destination $unpacked
+    $byUnpacked = @(Find-MnemoBackupsAtPath -Path $unpacked)
+    Assert-Mnemo ($byUnpacked.Count -eq 1 -and $byUnpacked[0].Path -eq $unpacked) 'Selected unpacked backup folder was not found.'
 
     $targetFile = Join-Path $target 'example.txt'
     'Existing file' | Set-Content -LiteralPath $targetFile -Encoding UTF8
@@ -65,7 +81,7 @@ try {
     Assert-Mnemo ((Get-Content -LiteralPath $targetFile -Raw).Trim() -eq 'Conteudo original com acento: memória.') 'Replace policy did not restore the saved file.'
     Assert-Mnemo ((@(Get-MnemoHistory -Root (Join-Path $drive 'MnemoSync'))).Count -eq 4) 'History did not record the backup and restores.'
     Assert-Mnemo (-not (Get-ChildItem -LiteralPath (Join-Path $drive 'MnemoSync') -Directory -Filter '_restauracao_*')) 'Restore left its temporary folder behind.'
-    Write-Output 'OK: chosen ZIP path, manifest, discovery, skip, keep both, replace, history, cleanup.'
+    Write-Output 'OK: chosen ZIP/folder, invalid ZIP, manifest, restore choices, history, cleanup.'
 } finally {
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
 }
