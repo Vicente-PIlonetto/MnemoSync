@@ -54,10 +54,10 @@ try {
     New-Item -ItemType Directory -Path $emptyFolder | Out-Null
     $emptyScan = New-MnemoTestState
     Invoke-MnemoFindBackupsAtPath -Path $emptyFolder -State $emptyScan
-    Assert-Mnemo ($emptyScan.Done -and $emptyScan.Error -match 'No ZIP files') 'Empty folder did not explain why no backup was found.'
+    Assert-Mnemo ($emptyScan.Done -and $emptyScan.Error -match 'No \.zip files') 'Empty folder did not explain why no backup was found.'
     $scan = New-MnemoTestState
     Invoke-MnemoFindBackupsAtPath -Path $invalidZip -State $scan
-    Assert-Mnemo ($scan.Done -and $scan.Error -match 'invalid') 'Invalid selected ZIP did not report the cause.'
+    Assert-Mnemo ($scan.Done -and $scan.Error -match 'broken.zip:') 'Invalid selected ZIP did not name the bad file.'
     $invalidFolder = Join-Path $drive 'invalid'
     New-Item -ItemType Directory -Path $invalidFolder | Out-Null
     Copy-Item -LiteralPath $invalidZip -Destination $invalidFolder

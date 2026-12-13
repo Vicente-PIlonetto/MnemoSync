@@ -80,10 +80,10 @@ function Invoke-MnemoFindBackups {
 
 function Find-MnemoBackupsAtPath {
     param([string]$Path, [hashtable]$State)
-    if (-not (Test-Path -LiteralPath $Path)) { throw ('The selected path was not found: ' + $Path) }
+    if (-not (Test-Path -LiteralPath $Path)) { throw ('Path does not exist: ' + $Path) }
     $full = [IO.Path]::GetFullPath($Path)
     $direct = Test-Path -LiteralPath $full -PathType Leaf
-    if ($direct -and -not $full.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { throw 'Choose a ZIP file or a folder.' }
+    if ($direct -and -not $full.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)) { throw 'Select a .zip file or a folder.' }
     $candidates = @()
     if ($direct) { $candidates = @($full) }
     elseif (Test-Path -LiteralPath (Join-Path $full 'manifest.json') -PathType Leaf) { $candidates = @($full) }
@@ -91,7 +91,7 @@ function Find-MnemoBackupsAtPath {
         $candidates += @(Get-ChildItem -LiteralPath $full -File -Filter '*.zip' -ErrorAction Stop | ForEach-Object { $_.FullName })
         $candidates += @(Get-ChildItem -LiteralPath $full -Directory -ErrorAction Stop | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') -PathType Leaf } | ForEach-Object { $_.FullName })
     }
-    if ($candidates.Count -eq 0) { throw ('No ZIP files or unpacked backups with manifest.json were found in: ' + $full) }
+    if ($candidates.Count -eq 0) { throw ('No .zip files or folders with manifest.json in ' + $full + '.') }
     $found = @()
     $invalid = @()
     foreach ($candidate in $candidates) {
@@ -101,12 +101,12 @@ function Find-MnemoBackupsAtPath {
             $root = Join-Path ([IO.Path]::GetPathRoot($candidate)) 'MnemoSync'
             $found += [pscustomobject]@{ Root=$root; Path=$candidate; Manifest=$manifest; Date=[datetime]$manifest.data }
         } catch {
-            if ($direct -or $candidate -eq $full) { throw ('The selected backup is invalid: ' + $_.Exception.Message) }
+            if ($direct -or $candidate -eq $full) { throw ('Cannot open ' + [IO.Path]::GetFileName($candidate) + ': ' + $_.Exception.Message) }
             $invalid += ([IO.Path]::GetFileName($candidate) + ': ' + $_.Exception.Message)
         }
     }
     if ($found.Count -eq 0 -and -not ($State -and $State.Cancel)) {
-        throw ('No valid backups in: ' + $full + '. ' + ($invalid -join '; '))
+        throw ('No backups could be opened in ' + $full + '. ' + ($invalid -join '; '))
     }
     return @($found | Sort-Object Date -Descending)
 }

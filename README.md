@@ -1,21 +1,21 @@
 # MnemoSync
 
-Formatting a PC can erase the details people need to put it back together. MnemoSync keeps a record of the files, their original locations, installed programs, and each backup and restore operation on the backup drive. The user chooses what to save or restore; the program remembers the rest.
+MnemoSync records which files were saved, where they came from, which programs were installed, and what happened during each backup and restore. That record stays on the backup drive. After Windows is reinstalled, MnemoSync uses it to restore selected files and list the work left to do by hand.
 
-MnemoSync runs on Windows 10 and 11 with Windows PowerShell 5.1, WinForms, robocopy, and the Windows Package Manager (`winget`). It copies selected folders into one ZIP file on a drive other than C:, exports installed program lists, and restores data to the current user's folders. Programs listed by winget can be installed from the internet one at a time. A manual follow-up report is kept with the backup.
+MnemoSync runs on Windows 10 and 11. It uses Windows PowerShell 5.1 and WinForms for the interface, robocopy for files, and winget for programs. A backup is one ZIP file at the path you choose on a drive other than C:.
 
 ## Run
 
-1. Run `MnemoSync.exe`. It contains the application and does not extract files. `Iniciar.bat` starts the script version from the project folder.
+1. Run `MnemoSync.exe`. `Iniciar.bat` runs the PowerShell script from the project folder.
 2. Approve the Windows administrator prompt.
-3. Connect a backup drive and choose **Create backup**, **Restore**, or **History**. On the backup screen, choose the folder and ZIP filename, then select the data to include. The ZIP is saved at the exact path chosen on a local or removable drive other than C:.
-4. To restore, choose the ZIP file or the folder containing backups, click **Find backups**, then select the backup you want. MnemoSync searches only the location you choose.
+3. Connect a backup drive. For a backup, choose the ZIP location and select the folders to save.
+4. For a restore, choose a ZIP file or its folder, click **Find backups**, and select a backup from the list.
 
-During restore, MnemoSync marks programs already installed on the current PC. If winget is missing, it offers to open the Microsoft Store page for App Installer. Internet access is needed to reinstall programs. The EXE uses Windows PowerShell 5.1 included with Windows 10 and 11.
+Restore leaves installed programs unchecked. Reinstalling programs requires internet access. If winget is missing, MnemoSync can open the App Installer page in Microsoft Store.
 
 ## Screen wireframes
 
-These wireframes show the current layout and labels. They are not screenshots of a Windows run.
+These diagrams show the screen layout. They are not screenshots.
 
 ![MnemoSync home screen](assets/wireframes/home.svg)
 
@@ -27,25 +27,25 @@ These wireframes show the current layout and labels. They are not screenshots of
 
 ## What is saved
 
-- Selected Desktop, Documents, Pictures, Videos, Music, and Downloads folders. MnemoSync also lists other visible folders directly under the current user profile, such as OneDrive or project folders, and lets the user add more folders. When a detected folder contains a known folder, the known folder is copied only once.
-- Selected roaming program settings from `AppData\Roaming`. These settings may contain private account data; keep the backup drive secure.
-- Selected Chrome, Edge, and Firefox profile folders. Close browsers and Outlook before copying files that they may have open.
-- Saved Wi-Fi profiles, if selected. Their XML files can contain passwords in plain text because Windows exports them with `key=clear`. Keep the drive secure.
-- A winget export, a CSV list from the current user and machine uninstall registry keys, and a CSV list of programs that could not be matched to a winget package ID.
-- A manifest, logs, manual follow-up reports, and backup and restore history on the drive.
+- Selected Desktop, Documents, Pictures, Videos, Music, and Downloads folders. Other visible folders in the user profile are listed too. You can add folders. Nested folders are counted once.
+- Selected program settings from `AppData\Roaming`. They may contain account data.
+- Selected Chrome, Edge, and Firefox profiles. Close browsers and Outlook before backup so their files can be copied.
+- Saved Wi-Fi profiles, if selected. The XML files can contain plain text passwords. Keep the backup drive secure.
+- A winget export, a CSV of installed programs from the registry, and a CSV of programs not matched to winget IDs.
+- A manifest, logs, restore reports, and history on the drive.
 
 ## What is not saved
 
-MnemoSync does not save license keys or serial numbers, drivers, program installers, or the installed programs themselves. Programs outside winget are listed for manual installation. Some programs available through winget may also appear on the manual list when their registry name does not match the package ID. Browser sign-in state and files locked by running programs are not guaranteed to restore. The backup does not include Windows itself.
+MnemoSync does not save license keys, serial numbers, drivers, installers, installed programs, or Windows itself. Programs outside winget are listed for manual installation. Some winget programs may also be listed there if their registry names differ from the package IDs. Files locked by running programs and browser sign-in state may be missing from the backup.
 
 ## Backup format
 
-The ZIP is saved in the folder selected by the user. It contains `manifest.json`, `apps\winget.json`, `apps\todos_programas.csv`, `apps\manuais.csv`, `wifi\*.xml`, `dados\`, `logs\`, and `relatorios\`. MnemoSync keeps `historico.json` and temporary work folders under `X:\MnemoSync\` on the same drive. The history records the ZIP path. A valid manifest has `"formato": "MnemoSync"` and `"versaoFormato": 1`. Temporary folders are removed when the operation succeeds. The drive needs space for the uncompressed copy and the ZIP while the backup runs.
+The ZIP contains `manifest.json`, `apps\winget.json`, `apps\todos_programas.csv`, `apps\manuais.csv`, `wifi\*.xml`, `dados\`, `logs\`, and `relatorios\`. The ZIP is saved at the chosen path. `X:\MnemoSync\` on the same drive holds `historico.json` and temporary work folders. A valid manifest has `"formato": "MnemoSync"` and `"versaoFormato": 1`. The drive needs space for the uncompressed files and the ZIP while backup runs.
 
-Restore asks once how to handle files that already exist: skip them, replace them, or keep both. With **Keep both**, the existing file is renamed before the saved file is copied. MnemoSync does not delete user files. Logs and reports can be read from **History**.
+Restore asks once how to handle existing files: **Skip**, **Replace**, or **Keep both**. With **Keep both**, the existing file is renamed before copying the saved one. Logs and reports are available in **History**.
 
 ## Local test
 
-On Windows, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\MnemoSync.ps1 -Teste`. This creates an example file, backs it up to a local test folder, restores it to another local folder, and compares the contents. The test path is printed at the end. It does not need an external drive or administrator rights.
+On Windows, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\MnemoSync.ps1 -Teste`. It backs up an example folder locally, restores it, and compares the files. No external drive or administrator rights are needed.
 
-`tests/Logic.ps1` also checks a ZIP saved in a chosen folder, explicit ZIP and folder selection, error reasons for invalid backups and failed copies, restore conflict choices, history, and temporary folder cleanup. On Windows it uses robocopy. On Linux it uses a test copy fixture; that run does not verify WinForms or Windows PowerShell 5.1.
+`tests/Logic.ps1` checks backup, restore, conflict choices, error messages, history, and temporary folder cleanup. On Windows it uses robocopy. On Linux it uses a test copy fixture, so that run does not check WinForms or Windows PowerShell 5.1.
